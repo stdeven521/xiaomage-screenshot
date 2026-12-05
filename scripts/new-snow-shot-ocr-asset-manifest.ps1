@@ -3,8 +3,9 @@
 param(
     [Parameter(Mandatory)][string]$OcrRuntimeArchive,
     [ValidateSet('x64', 'arm64')][string]$Architecture = 'arm64',
-    [Parameter(Mandatory)][string]$Output
+    [Parameter(Mandatory)][string]$Output,
+    [switch]$PersonalRelease
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'snow-shot-ocr-release-runtime.ps1')
-New-SnowOcrAssetManifest -ArchivePath $OcrRuntimeArchive -Architecture $Architecture -OutputPath $Output
+New-SnowOcrAssetManifest -ArchivePath $OcrRuntimeArchive -Architecture $Architecture -OutputPath $Output -PersonalRelease:$PersonalRelease

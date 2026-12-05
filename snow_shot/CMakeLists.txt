@@ -2388,6 +2388,17 @@ if(SNOW_SHOT_BUILD_TESTS)
         set_tests_properties(snow-shot-windows-architecture-tests PROPERTIES
             LABELS "unit;windows" TIMEOUT 120)
         find_program(SNOW_SHOT_INSTALLER_TEST_POWERSHELL NAMES pwsh powershell REQUIRED)
+        add_test(NAME snow-shot-windows-code-signing-tests
+            COMMAND "${SNOW_SHOT_INSTALLER_TEST_POWERSHELL}" -NoProfile
+                -File "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/test-windows-code-signing.ps1"
+                -CMake "${CMAKE_COMMAND}")
+        set_tests_properties(snow-shot-windows-code-signing-tests PROPERTIES
+            LABELS "unit;windows" TIMEOUT 120)
+        add_test(NAME snow-shot-windows-signed-ocr-release-tests
+            COMMAND "${SNOW_SHOT_INSTALLER_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+                -File "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/test-windows-signed-ocr-release.ps1")
+        set_tests_properties(snow-shot-windows-signed-ocr-release-tests PROPERTIES
+            LABELS "unit;windows" TIMEOUT 120)
         add_test(NAME snow-shot-msix-packaging-tests
             COMMAND "${SNOW_SHOT_INSTALLER_TEST_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
                 -File "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/test-snow-shot-msix.ps1")

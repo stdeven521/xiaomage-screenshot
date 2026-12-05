@@ -86,13 +86,23 @@ function Assert-SnowPeArchitecture {
     } finally { $reader.Dispose(); $stream.Dispose() }
 }
 
+function Get-SnowOcrRuntimeArchiveUrl {
+    param([string]$Version, [string]$Platform, [switch]$PersonalRelease)
+    $asset = "snow-ocr-runtime-$Version-$Platform.zip"
+    if ($PersonalRelease) {
+        return "https://github.com/stdeven521/xiaomage-screenshot/releases/download/personal-ocr-v$Version/$asset"
+    }
+    return "https://www.modelscope.cn/models/mgchao/SnowShotOCR/resolve/master/runtime/$Version/$Platform/$asset"
+}
+
 function New-SnowOcrAssetManifest {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$ArchivePath,
         [Parameter(Mandatory)][ValidateSet('x64', 'arm64')][string]$Architecture,
         [Parameter(Mandatory)][string]$OutputPath,
-        [string]$TemplatePath = (Join-Path $PSScriptRoot '../snow_shot/packaging/snow-shot-ocr-asset-manifest.json')
+        [string]$TemplatePath = (Join-Path $PSScriptRoot '../snow_shot/packaging/snow-shot-ocr-asset-manifest.json'),
+        [switch]$PersonalRelease
     )
     $platform = "windows-$Architecture"
     $template = Get-Content -LiteralPath $TemplatePath -Raw | ConvertFrom-Json
@@ -135,7 +145,7 @@ function New-SnowOcrAssetManifest {
         version = $version; platform = $platform
         archive = [ordered]@{ name = $archiveName; size = (Get-Item -LiteralPath $archivePathResolved).Length
             sha256 = (Get-FileHash -LiteralPath $archivePathResolved -Algorithm SHA256).Hash.ToLowerInvariant()
-            url = "https://www.modelscope.cn/models/mgchao/SnowShotOCR/resolve/master/runtime/$version/$platform/$archiveName" }
+            url = (Get-SnowOcrRuntimeArchiveUrl -Version $version -Platform $platform -PersonalRelease:$PersonalRelease) }
         files = $files
     }
     # Reuse the strict importer before trusting any archive paths or attributes.

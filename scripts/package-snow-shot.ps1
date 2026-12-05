@@ -9,20 +9,26 @@ param(
     [ValidateSet('standalone', 'store')][string]$DistributionChannel = 'standalone',
     [switch]$StageOnly,
     [switch]$SkipAdditionalPackages,
-    [switch]$PrepareOcrRuntimeOnly
+    [switch]$PrepareOcrRuntimeOnly,
+    [switch]$AllowUnsigned
 )
 
 $ErrorActionPreference = "Stop"
 $store = $DistributionChannel -eq 'store'
 if ($store -and $Architecture -ne 'x64') { throw 'The Snow Shot Store channel supports x64 only.' }
 if ($PrepareOcrRuntimeOnly) {
-    & (Join-Path $PSScriptRoot 'prepare-snow-shot-ocr-runtime.ps1') -Architecture $Architecture -BuildDirectory $BuildDirectory -Parallelism $Parallelism -SkipBuild:$SkipBuild
+    & (Join-Path $PSScriptRoot 'prepare-snow-shot-ocr-runtime.ps1') -Architecture $Architecture -BuildDirectory $BuildDirectory -Parallelism $Parallelism -SkipBuild:$SkipBuild -AllowUnsigned:$AllowUnsigned
     return
 }
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 . (Join-Path $PSScriptRoot "snow-build-environment.ps1")
 $windowsTarget = Get-SnowWindowsTarget -Architecture $Architecture
 if ($store -and -not $StageOnly) { throw 'Use package-snow-shot-msix.ps1 to package the Store channel.' }
+$signStandalone = -not $store -and -not $AllowUnsigned
+if ($signStandalone) {
+    . (Join-Path $PSScriptRoot 'windows-code-signing.ps1')
+    Initialize-WindowsCodeSigning
+}
 $releasePreset = if ($store) { $windowsTarget.StorePreset } else { $windowsTarget.ReleasePreset }
 if (-not $BuildDirectory) { $BuildDirectory = "build\$releasePreset" }
 if (-not $InstallDirectory) {
@@ -776,6 +782,13 @@ if ($unexpectedImports.Count -gt 0) {
     throw "Release staging imports non-system or disallowed libraries: $($unexpectedImports -join ', ')"
 }
 Write-Output "PE dependency audit: $($stagedBinaries.Count) binaries checked"
+if ($signStandalone) {
+    # Each variant and its symbol bundle use these exact copies. The development
+    # OCR worker is replaced in every variant by its separately pinned release.
+    foreach ($binary in $stagedBinaries | Where-Object Name -ne 'snow-ocr-process.exe') {
+        Protect-WindowsCodeSigningTree -Path $binary.FullName
+    }
+}
 $symbolOptions = @{
     Architecture = $Architecture
     OcrAssetManifest = $ocrAssetManifestPath
@@ -899,7 +912,9 @@ $ocrDefaultModelId = "ppocrv6-small-463ea9f"
 $ocrModelRootUrl = "https://www.modelscope.cn/models/mgchao/SnowShotOCR/resolve/master"
 $ocrRuntimeFileName = "snow-ocr-process-$ocrRuntimeVersion-$ocrPlatform.exe"
 $ocrRuntimeArchiveName = "snow-ocr-runtime-$ocrRuntimeVersion-$ocrPlatform.zip"
-$ocrRuntimeUrl = "https://www.modelscope.cn/models/mgchao/SnowShotOCR/resolve/master/runtime/$ocrRuntimeVersion/$ocrPlatform/$ocrRuntimeArchiveName"
+$ocrRuntimeUrl = $pinnedRuntime.archive.url
+$expectedRuntimeUrls = @(Get-SnowOcrRuntimeArchiveUrl -Version $ocrRuntimeVersion -Platform $ocrPlatform
+    Get-SnowOcrRuntimeArchiveUrl -Version $ocrRuntimeVersion -Platform $ocrPlatform -PersonalRelease)
 $ocrModels = @(
     [ordered]@{
         Type = "extra_small"
@@ -1080,7 +1095,7 @@ $runtimeWork = Join-Path $artifactRoot "snow-ocr-runtime-$ocrRuntimeVersion"
 Reset-ReleaseDirectory -Path $runtimeWork
 $runtimeArchivePath = Join-Path $buildDirectory $ocrRuntimeArchiveName
 if ($pinnedRuntime.version -cne $ocrRuntimeVersion -or $pinnedRuntime.platform -cne $ocrPlatform -or
-    $pinnedRuntime.archive.url -cne $ocrRuntimeUrl -or $pinnedRuntime.archive.name -cne $ocrRuntimeArchiveName) {
+    $ocrRuntimeUrl -cnotin $expectedRuntimeUrls -or $pinnedRuntime.archive.name -cne $ocrRuntimeArchiveName) {
     throw 'The release OCR runtime identity differs from the checked-in manifest.'
 }
 if ($OcrRuntimeArchive) {
@@ -1094,6 +1109,14 @@ if ($OcrRuntimeArchive) {
 Expand-PinnedSnowOcrRuntime -ArchivePath $runtimeArchivePath -Runtime $pinnedRuntime -Destination $runtimeWork
 # Audit the actual published binaries as well as the separately built development runtime.
 foreach ($binary in @(Get-ChildItem -LiteralPath $runtimeWork -File | Where-Object { $_.Extension -in @('.exe', '.dll') })) {
+    if ($signStandalone) {
+        # The archive and its extracted files are pinned by both online and offline clients.
+        # The OCR publisher must sign these bytes before creating the archive.
+        try { Assert-WindowsEmbeddedSignature -Path $binary.FullName }
+        catch {
+            throw "The pinned OCR file $($binary.Name) needs a trusted embedded signature. Use scripts/prepare-snow-shot-ocr-runtime.ps1 and pin the signed OCR release as described in docs/windows-code-signing.md. $($_.Exception.Message)"
+        }
+    }
     Assert-SnowPeArchitecture -Path $binary.FullName -Architecture $Architecture
     $imports = @(& $script:DumpbinPath /nologo /dependents $binary.FullName 2>&1)
     if ($LASTEXITCODE -ne 0) { throw 'Published OCR dependency inspection failed.' }
@@ -1145,7 +1168,10 @@ $runtimeFiles = @($runtimePayloadFiles) + @(
 $runtimeArchive = Get-ReleaseFileDescriptor -Path $runtimeArchivePath -Name $ocrRuntimeArchiveName -Url $ocrRuntimeUrl
 $runtimeArchiveChecksum = "$runtimeArchivePath.sha256"
 "$($runtimeArchive.sha256)  $ocrRuntimeArchiveName" | Set-Content -LiteralPath $runtimeArchiveChecksum -Encoding ascii
-$runtimePublishedMarker = Join-Path $artifactRoot "$ocrRuntimeArchiveName.published.sha256"
+$markerName = if ($ocrRuntimeUrl -ceq (Get-SnowOcrRuntimeArchiveUrl -Version $ocrRuntimeVersion -Platform $ocrPlatform -PersonalRelease)) {
+    "personal-$ocrRuntimeArchiveName.published.sha256"
+} else { "$ocrRuntimeArchiveName.published.sha256" }
+$runtimePublishedMarker = Join-Path $artifactRoot $markerName
 if (Test-Path -LiteralPath $runtimePublishedMarker -PathType Leaf) {
     $publishedHash = (Get-Content -LiteralPath $runtimePublishedMarker -Raw).Trim().ToLowerInvariant()
     if ($publishedHash -cne $runtimeArchive.sha256) {
@@ -1440,6 +1466,19 @@ foreach ($variant in @('online', 'offline')) {
 # NSIS still uses MAX_PATH for payload input, including long third-party license names.
 $nsisWorkDirectory = Join-Path $repoRoot "build\nsis-$Architecture"
 New-Item -ItemType Directory -Path $nsisWorkDirectory -Force | Out-Null
+$signedExtractor = $null
+$nsisSigningConfig = ''
+if ($signStandalone) {
+    $signedInputs = Join-Path $artifactRoot 'nsis-signing-inputs'
+    Reset-ReleaseDirectory -Path $signedInputs
+    $nsisSigningConfig = New-SnowShotNsisSigningConfig -Compiler $nsisCommand.Source -Directory $signedInputs
+    if ($cache -contains 'SNOW_SHOT_USE_7Z_PAYLOAD:BOOL=ON') {
+        $extractor = Join-Path $buildDirectory 'installer-payload/Release/snow-shot-payload-extractor.exe'
+        $signedExtractor = Join-Path $signedInputs 'snow-shot-payload-extractor.exe'
+        Copy-Item -LiteralPath $extractor -Destination $signedExtractor
+        Invoke-WindowsCodeSigning -Path $signedExtractor
+    }
+}
 foreach ($variant in @("online", "offline")) {
     $packageBaseName = "XiaoMaGe-Screenshot-$packageVersion-$ocrPlatform-$variant"
     $variantConfig = Join-Path $buildDirectory "CPackConfig-$variant.cmake"
@@ -1448,7 +1487,7 @@ foreach ($variant in @("online", "offline")) {
     $packageDirectory = $nsisWorkDirectory.Replace('\', '/')
     $nsisPayload = New-SnowShotNsisPayload -BuildDirectory $buildDirectory `
         -Stage $variantStages[$variant] -Archive (Join-Path $nsisWorkDirectory "$packageBaseName.7z") `
-        -Architecture $Architecture
+        -Architecture $Architecture -Extractor $signedExtractor
     @"
 include("$baseConfigPath")
 set(CPACK_INSTALL_CMAKE_PROJECTS "")
@@ -1458,22 +1497,10 @@ set(CPACK_PACKAGE_FILE_NAME "$packageBaseName")
 string(REPLACE "XiaoMaGe-Screenshot-$packageVersion-$ocrPlatform.exe" "$packageBaseName.exe" CPACK_NSIS_DEFINES "`${CPACK_NSIS_DEFINES}")
 "@ | Set-Content -LiteralPath $variantConfig -Encoding utf8
     Add-Content -LiteralPath $variantConfig -Value $nsisPayload.CPackDefinitions -Encoding utf8
-    $packagePath = Join-Path $buildDirectory "$packageBaseName.exe"
-    if (Test-Path -LiteralPath $packagePath) { Remove-Item -LiteralPath $packagePath -Force }
-    if (Test-Path -LiteralPath "$packagePath.sha256") { Remove-Item -LiteralPath "$packagePath.sha256" -Force }
-    Push-Location $buildDirectory
-    try { & cpack --config $variantConfig -G NSIS -C Release }
-    finally { Pop-Location }
-    if ($LASTEXITCODE -eq 0) {
-        foreach ($suffix in @(".exe", ".exe.sha256")) {
-            Move-Item -LiteralPath (Join-Path $nsisWorkDirectory "$packageBaseName$suffix") `
-                -Destination (Join-Path $buildDirectory "$packageBaseName$suffix") -Force
-        }
-    }
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $packagePath -PathType Leaf)) {
-        throw "NSIS $variant packaging failed."
-    }
-    $installerVersionInfo = (Get-Item -LiteralPath $packagePath).VersionInfo
+    if ($signStandalone) { Add-Content -LiteralPath $variantConfig -Value $nsisSigningConfig -Encoding utf8 }
+    $candidate = Invoke-SnowShotNsisBuild -Config $variantConfig -BuildDirectory $buildDirectory `
+        -WorkDirectory $nsisWorkDirectory -InstallerName "$packageBaseName.exe" -VerifySignature:$signStandalone
+    $installerVersionInfo = (Get-Item -LiteralPath $candidate.Path).VersionInfo
     $expectedInstallerMetadata = @{
         CompanyName = "stdeven521"
         FileDescription = "小马哥专用截图工具 installer"
@@ -1489,12 +1516,14 @@ string(REPLACE "XiaoMaGe-Screenshot-$packageVersion-$ocrPlatform.exe" "$packageB
             throw "Snow Shot $variant installer metadata '$property' is '$($installerVersionInfo.$property)'; expected '$($expectedInstallerMetadata[$property])'."
         }
     }
-    $checksumPath = "$packagePath.sha256"
-    $installerHash = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
-    if (-not (Test-Path -LiteralPath $checksumPath -PathType Leaf) -or
-        (Get-Content -LiteralPath $checksumPath -Raw) -notmatch [regex]::Escape($installerHash)) {
-        throw "The generated installer checksum does not match $packageBaseName.exe."
+    $installerBytes = $candidate.Bytes
+    if ($installerBytes -le 0 -or $installerBytes -ge 2000000000) {
+        throw 'The personal installer must be nonempty and strictly smaller than 2,000,000,000 bytes.'
     }
+    $packagePath = Join-Path $buildDirectory "$packageBaseName.exe"
+    $checksumPath = "$packagePath.sha256"
+    [IO.File]::Move($candidate.Path, $packagePath, $true)
+    [IO.File]::Move("$($candidate.Path).sha256", $checksumPath, $true)
     $stageFileManifest = Get-ReleaseTreeFileManifest -Root $variantStages[$variant]
     $manifestPath = Join-Path $buildDirectory "$packageBaseName.manifest.json"
     [ordered]@{
@@ -1518,17 +1547,13 @@ string(REPLACE "XiaoMaGe-Screenshot-$packageVersion-$ocrPlatform.exe" "$packageB
         InstallerPayload = $nsisPayload.Report
         Installer = [ordered]@{
             Path = (Split-Path -Leaf $packagePath)
-            Bytes = (Get-Item -LiteralPath $packagePath).Length
-            Sha256 = $installerHash
+            Bytes = $installerBytes
+            Sha256 = $candidate.Sha256
         }
     } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifestPath -Encoding utf8
-    $installerBytes = (Get-Item -LiteralPath $packagePath).Length
     Write-Output ([string]::Format([Globalization.CultureInfo]::InvariantCulture,
         'Personal {0} installer size: {1} bytes / {2:F6} MB / {3:F6} GiB',
         $variant, $installerBytes, ($installerBytes / 1000000.0), ($installerBytes / 1073741824.0)))
-    if ($installerBytes -le 0 -or $installerBytes -ge 2000000000) {
-        throw 'The personal installer must be nonempty and strictly smaller than 2,000,000,000 bytes.'
-    }
     $producedPackages += $packagePath
     Write-Output "Snow Shot $variant installer: $packagePath"
     Write-Output "Snow Shot $variant installer checksum: $checksumPath"

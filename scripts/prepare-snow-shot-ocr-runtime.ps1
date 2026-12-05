@@ -3,7 +3,8 @@ param(
     [string]$BuildDirectory,
     [ValidateSet('x64', 'arm64')][string]$Architecture = 'x64',
     [ValidateRange(1, 256)][int]$Parallelism = 4,
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$AllowUnsigned
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,6 +12,10 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'snow-build-environment.ps1')
 . (Join-Path $PSScriptRoot 'snow-shot-ocr-release-runtime.ps1')
 . (Join-Path $PSScriptRoot 'snow-shot-ocr-native-validation.ps1')
+if (-not $AllowUnsigned) {
+    . (Join-Path $PSScriptRoot 'windows-code-signing.ps1')
+    Initialize-WindowsCodeSigning
+}
 $target = Get-SnowWindowsTarget -Architecture $Architecture
 if (-not $BuildDirectory) { $BuildDirectory = "build/$($target.ReleasePreset)" }
 Set-SnowBuildEnvironment -Preset $target.ReleasePreset | Out-Null
@@ -36,19 +41,24 @@ $cargoManifest = Get-Content -LiteralPath (Join-Path $repoRoot 'snow-crates/crat
 if ($cargoManifest -cnotmatch '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"\s*$') { throw 'OCR package version was not found.' }
 $runtimeVersion = $Matches[1]
 $nativeTarget = $target.HostArchitecture -ceq $Architecture
-$nativeProbePassed = $false
-if ($nativeTarget) {
-    $version = (& $executable --version 2>$null)
-    $workerArchitecture = if ($Architecture -eq 'arm64') { 'aarch64' } else { 'x86_64' }
-    if ($LASTEXITCODE -ne 0 -or $version -cne "snow-ocr-process $runtimeVersion windows-$workerArchitecture protocol 7") {
-        throw "Unexpected OCR runtime identity: $version"
-    }
-    $nativeProbePassed = $true
-}
 $platform = $target.Platform
 $runtimeName = "snow-ocr-process-$runtimeVersion-$platform.exe"
 $archiveName = "snow-ocr-runtime-$runtimeVersion-$platform.zip"
-$uploadUrl = "https://www.modelscope.cn/models/mgchao/SnowShotOCR/resolve/master/runtime/$runtimeVersion/$platform/$archiveName"
+$uploadUrl = Get-SnowOcrRuntimeArchiveUrl -Version $runtimeVersion -Platform $platform -PersonalRelease:(-not $AllowUnsigned)
+if (-not $AllowUnsigned) {
+    $releaseDirectory = Join-Path $buildRoot "personal-ocr-v$runtimeVersion-$platform"
+    $pinName = if ($Architecture -eq 'x64') { 'snow-shot-ocr-asset-manifest.json' } else { 'snow-shot-ocr-asset-manifest-arm64.json' }
+    $pinPath = Join-Path $repoRoot "snow_shot/packaging/$pinName"
+    if (Test-Path -LiteralPath $pinPath) {
+        $currentPin = Get-Content -Raw -LiteralPath $pinPath | ConvertFrom-Json
+        if ($currentPin.runtime.archive.url -ceq $uploadUrl) {
+            throw "This signed OCR release is already pinned. Reuse $uploadUrl or increment the worker version."
+        }
+    }
+    if (Test-Path -LiteralPath $releaseDirectory) {
+        throw "Signed OCR artifacts already exist at $releaseDirectory. Reuse that ZIP and descriptor."
+    }
+}
 $cache = Get-Content -LiteralPath (Join-Path $buildRoot 'CMakeCache.txt')
 if (-not ($cache -cmatch "^SNOW_WINDOWS_ARCHITECTURE:(?:STRING|INTERNAL)=$Architecture$") -or
     -not ($cache -cmatch "^VCPKG_TARGET_TRIPLET:(?:STRING|INTERNAL)=$([regex]::Escape($target.Triplet))$")) {
@@ -77,7 +87,18 @@ function Get-RuntimeFile([string]$Path, [string]$Name) {
 
 $stage = Join-Path $buildRoot "ocr-runtime-prepare-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $stage | Out-Null
-Copy-Item -LiteralPath $executable -Destination (Join-Path $stage $runtimeName)
+$stagedWorker = Join-Path $stage $runtimeName
+Copy-Item -LiteralPath $executable -Destination $stagedWorker
+if (-not $AllowUnsigned) { Invoke-WindowsCodeSigning -Path $stagedWorker }
+$nativeProbePassed = $false
+if ($nativeTarget) {
+    $version = (& $stagedWorker --version 2>$null)
+    $workerArchitecture = if ($Architecture -eq 'arm64') { 'aarch64' } else { 'x86_64' }
+    if ($LASTEXITCODE -ne 0 -or $version -cne "snow-ocr-process $runtimeVersion windows-$workerArchitecture protocol 7") {
+        throw "Unexpected OCR runtime identity: $version"
+    }
+    $nativeProbePassed = $true
+}
 $payload = @(
     (Get-RuntimeFile (Join-Path $stage $runtimeName) $runtimeName)
 )
@@ -85,7 +106,7 @@ $runtimeManifest = Join-Path $stage 'runtime-manifest.json'
 [ordered]@{ schema = 1; version = $runtimeVersion; platform = $platform; protocol = 7; files = $payload } |
     ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $runtimeManifest -Encoding utf8
 $files = @($payload) + @((Get-RuntimeFile $runtimeManifest 'runtime-manifest.json'))
-$stagedArchive = Join-Path $buildRoot "$archiveName.pending"
+$stagedArchive = Join-Path $stage "$archiveName.pending"
 $stream = [IO.File]::Open($stagedArchive, [IO.FileMode]::Create)
 try {
     $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create, $true)
@@ -102,7 +123,8 @@ try {
 } finally { $stream.Dispose() }
 $archive = Get-RuntimeFile $stagedArchive $archiveName
 $archive.url = $uploadUrl
-$publishedMarker = Join-Path $artifactRoot "$archiveName.published.sha256"
+$markerName = if ($AllowUnsigned) { "$archiveName.published.sha256" } else { "personal-$archiveName.published.sha256" }
+$publishedMarker = Join-Path $artifactRoot $markerName
 if ((Test-Path -LiteralPath $publishedMarker) -and
     (Get-Content -LiteralPath $publishedMarker -Raw).Trim().ToLowerInvariant() -cne $archive.sha256) {
     throw 'This runtime version was already published with different bytes. Increment its version.'
@@ -115,21 +137,33 @@ New-Item -ItemType Directory -Path $verified | Out-Null
 Expand-PinnedSnowOcrRuntime -ArchivePath $stagedArchive -Runtime ([pscustomobject]@{
     version = $runtimeVersion; platform = $platform; archive = $archive; files = $files
 }) -Destination $verified
-$destination = Join-Path $artifactRoot "snow-ocr-runtime-$runtimeVersion"
-New-Item -ItemType Directory -Path $destination -Force | Out-Null
-foreach ($name in $files.name) { Copy-Item -LiteralPath (Join-Path $verified $name) -Destination (Join-Path $destination $name) -Force }
-$archivePath = Join-Path $buildRoot $archiveName
+$outputDirectory = $buildRoot
+if ($AllowUnsigned) {
+    $destination = Join-Path $artifactRoot "snow-ocr-runtime-$runtimeVersion"
+    New-Item -ItemType Directory -Path $destination -Force | Out-Null
+    foreach ($name in $files.name) { Copy-Item -LiteralPath (Join-Path $verified $name) -Destination (Join-Path $destination $name) -Force }
+    Copy-Item -LiteralPath $stagedArchive -Destination (Join-Path $artifactRoot $archiveName) -Force
+} else {
+    # The fork's first signed release can share the upstream worker protocol and version.
+    # Publish all four files together, outside the existing upstream artifact cache.
+    $outputDirectory = Join-Path $stage 'release'
+    $null = New-Item -ItemType Directory -Path $outputDirectory
+}
+$archivePath = Join-Path $outputDirectory $archiveName
 Copy-Item -LiteralPath $stagedArchive -Destination $archivePath -Force
-Copy-Item -LiteralPath $stagedArchive -Destination (Join-Path $artifactRoot $archiveName) -Force
 "$($archive.sha256)  $archiveName" | Set-Content -LiteralPath "$archivePath.sha256" -Encoding ascii
-$manifestPath = Join-Path $buildRoot "snow-ocr-runtime-$runtimeVersion-$platform.manifest.json"
+$manifestPath = Join-Path $outputDirectory "snow-ocr-runtime-$runtimeVersion-$platform.manifest.json"
 New-SnowOcrRuntimeReleaseReport -RuntimeVersion $runtimeVersion -Architecture $Architecture `
     -ArchivePath $archivePath -UploadUrl $uploadUrl -Files $files -NativeProbePassed $nativeProbePassed |
     ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding utf8
-Write-Output "OCR runtime upload artifact: $archivePath"
-Write-Output "OCR runtime checksum: $archivePath.sha256"
-Write-Output "OCR runtime manifest: $manifestPath"
-$assetManifest = Join-Path $buildRoot "snow-shot-ocr-asset-manifest-$platform.json"
-$null = New-SnowOcrAssetManifest -ArchivePath $archivePath -Architecture $Architecture -OutputPath $assetManifest
-Write-Output "Trusted OCR asset manifest: $assetManifest"
+$assetManifest = Join-Path $outputDirectory "snow-shot-ocr-asset-manifest-$platform.json"
+$null = New-SnowOcrAssetManifest -ArchivePath $archivePath -Architecture $Architecture -OutputPath $assetManifest -PersonalRelease:(-not $AllowUnsigned)
+if (-not $AllowUnsigned) {
+    [IO.Directory]::Move($outputDirectory, $releaseDirectory)
+    $outputDirectory = $releaseDirectory
+}
+Write-Output "OCR release directory: $outputDirectory"
+Write-Output "OCR runtime upload artifact: $archiveName"
+Write-Output "OCR runtime release URL: $uploadUrl"
+Write-Output "Trusted OCR asset manifest: $(Split-Path -Leaf $assetManifest)"
 if (-not $nativeTarget) { Write-Output "Native $platform runtime validation is required before publication." }

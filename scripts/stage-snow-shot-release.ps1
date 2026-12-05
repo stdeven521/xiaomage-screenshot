@@ -5,7 +5,8 @@ param(
     [string]$InstallDirectory,
     [string]$OcrRuntimeArchive,
     [ValidateRange(1, 256)][int]$Parallelism = 4,
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$AllowUnsigned
 )
 
 $ErrorActionPreference = "Stop"
@@ -28,6 +29,9 @@ $forwardedParameters = @{
 }
 if ($SkipBuild) {
     $forwardedParameters.SkipBuild = $true
+}
+if ($AllowUnsigned) {
+    $forwardedParameters.AllowUnsigned = $true
 }
 
 & $packageScript @forwardedParameters

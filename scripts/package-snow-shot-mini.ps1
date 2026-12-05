@@ -76,6 +76,7 @@ function Invoke-SnowShotMiniPackaging {
             }
         }
     }
+    if ($signStandalone) { Protect-WindowsCodeSigningTree -Path $miniInstall }
     & (Join-Path $PSScriptRoot 'collect-snow-shot-symbols.ps1') -BuildDirectory $buildDirectory `
         -InstallDirectory $miniInstall -Edition Mini -Architecture $Architecture `
         -OcrAssetManifest $ocrAssetManifestPath `
@@ -117,7 +118,7 @@ function Invoke-SnowShotMiniPackaging {
             $stagePath = $stage.Replace('\', '/')
             $nsisWork = $nsisWorkDirectory.Replace('\', '/')
             $nsisPayload = New-SnowShotNsisPayload -BuildDirectory $buildDirectory `
-                -Stage $stage -Archive (Join-Path $nsisWorkDirectory "$base.7z") -Architecture $Architecture
+                -Stage $stage -Archive (Join-Path $nsisWorkDirectory "$base.7z") -Architecture $Architecture -Extractor $signedExtractor
             @"
 include("$baseConfig")
 set(CPACK_INSTALL_CMAKE_PROJECTS "")
@@ -127,20 +128,18 @@ set(CPACK_PACKAGE_FILE_NAME "$base")
 string(REPLACE "snow-shot-mini-$packageVersion-$ocrPlatform.exe" "$base.exe" CPACK_NSIS_DEFINES "`${CPACK_NSIS_DEFINES}")
 "@ | Set-Content $variantConfig -Encoding utf8NoBOM
             Add-Content -LiteralPath $variantConfig -Value $nsisPayload.CPackDefinitions -Encoding utf8NoBOM
-            & cpack --config $variantConfig -G NSIS -C Release
-            if ($LASTEXITCODE -ne 0) { throw 'Mini NSIS packaging failed.' }
-            $exe = Join-Path $buildDirectory "$base.exe"
-            foreach ($suffix in @('.exe', '.exe.sha256')) {
-                Move-Item -LiteralPath (Join-Path $nsisWorkDirectory "$base$suffix") -Destination (Join-Path $buildDirectory "$base$suffix") -Force
-            }
-            $info = (Get-Item $exe).VersionInfo
+            if ($signStandalone) { Add-Content -LiteralPath $variantConfig -Value $nsisSigningConfig -Encoding utf8NoBOM }
+            $candidate = Invoke-SnowShotNsisBuild -Config $variantConfig -BuildDirectory $buildDirectory `
+                -WorkDirectory $nsisWorkDirectory -InstallerName "$base.exe" -VerifySignature:$signStandalone
+            $info = (Get-Item -LiteralPath $candidate.Path).VersionInfo
             if ($info.ProductName -cne 'Snow Shot Mini' -or $info.ProductVersion -cne $packageVersion) {
                 throw 'Mini installer metadata differs from this release.'
             }
-            $exeHash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$exeHash  $base.exe" | Set-Content "$exe.sha256" -Encoding ascii
+            $exe = Join-Path $buildDirectory "$base.exe"
+            [IO.File]::Move($candidate.Path, $exe, $true)
+            [IO.File]::Move("$($candidate.Path).sha256", "$exe.sha256", $true)
             $audit.Remove('Archive')
-            $audit.Installer = [ordered]@{ Path = "$base.exe"; Bytes = (Get-Item $exe).Length; Sha256 = $exeHash }
+            $audit.Installer = [ordered]@{ Path = "$base.exe"; Bytes = $candidate.Bytes; Sha256 = $candidate.Sha256 }
             $audit.InstallerPayload = $nsisPayload.Report
             $audit.NativeValidation = New-SnowNativeValidation $exe
             $audit | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $buildDirectory "$base.manifest.json") -Encoding utf8NoBOM

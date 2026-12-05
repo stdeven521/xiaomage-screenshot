@@ -60,7 +60,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'stage-snow-shot-release.ps1') -Destination $fixtureScripts
     Set-Content -LiteralPath (Join-Path $fixtureScripts 'package-snow-shot.ps1') -Value @'
 param([string]$Architecture, [string]$BuildDirectory, [string]$InstallDirectory,
-    [int]$Parallelism, [string]$OcrRuntimeArchive, [switch]$SkipBuild)
+    [int]$Parallelism, [string]$OcrRuntimeArchive, [switch]$SkipBuild, [switch]$AllowUnsigned)
 $global:SnowStageParameters = $PSBoundParameters
 $global:LASTEXITCODE = 0
 '@
@@ -69,6 +69,9 @@ $global:LASTEXITCODE = 0
         $global:SnowStageParameters.BuildDirectory -ceq 'build/snow-shot-msvc-arm64-release' -and
         $global:SnowStageParameters.InstallDirectory -ceq 'artifacts/windows-arm64/snow-shot' -and
         $global:SnowStageParameters.SkipBuild) 'ARM release staging must stay inside its architecture artifact root.'
+    Require (-not $global:SnowStageParameters.ContainsKey('AllowUnsigned')) 'Release staging must require signing by default.'
+    & (Join-Path $fixtureScripts 'stage-snow-shot-release.ps1') -AllowUnsigned
+    Require ($global:SnowStageParameters.AllowUnsigned) 'Local unsigned staging must forward explicit opt-in.'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "build.ps1") -Destination $fixtureScripts
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'run-snow-shot.ps1') -Destination $fixtureScripts
     @'
