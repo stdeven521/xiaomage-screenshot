@@ -26,7 +26,7 @@
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="@MinVersion@" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
   <Applications>
-    <Application Id="SnowShot" Executable="bin\snow_shot.exe" EntryPoint="Windows.FullTrustApplication"
+    <Application Id="XiaoMaGeScreenshot" Executable="bin\snow_shot.exe" EntryPoint="Windows.FullTrustApplication"
       uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">
       <uap:VisualElements DisplayName="ms-resource:DisplayName" Description="ms-resource:Description"
         BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png"
@@ -39,13 +39,13 @@
         <uap3:Extension Category="windows.appExecutionAlias" Executable="bin\snow-shot-mcp.exe"
           EntryPoint="Windows.FullTrustApplication" uap11:Subsystem="console" uap11:SupportsMultipleInstances="true">
           <uap3:AppExecutionAlias>
-            <desktop:ExecutionAlias Alias="snow-shot-store-mcp.exe" />
+            <desktop:ExecutionAlias Alias="xiaomage-screenshot-mcp.exe" />
           </uap3:AppExecutionAlias>
         </uap3:Extension>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:SurrogateServer DisplayName="Snow Shot">
-              <com:Class Id="3F1E90A2-7D4B-4F21-9D8A-6B0C5E2F7093"
+            <com:SurrogateServer DisplayName="小马哥截图">
+              <com:Class Id="51A92F42-9CEF-4A0B-ABFA-7359583DE76B"
                 Path="bin\SnowShotExplorerCommand.dll" ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>
@@ -56,7 +56,7 @@
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>
         <uap:Extension Category="windows.fileTypeAssociation">
-          <uap3:FileTypeAssociation Name="snowshotfiles" Parameters="--edit-with-snow-shot &quot;%1&quot;" MultiSelectModel="Document">
+          <uap3:FileTypeAssociation Name="xiaomagescreenshotfiles" Parameters="--edit-with-snow-shot &quot;%1&quot;" MultiSelectModel="Document">
             <uap:DisplayName>ms-resource:FileTypesDisplayName</uap:DisplayName>
             <uap:SupportedFileTypes>
 @FileTypes@

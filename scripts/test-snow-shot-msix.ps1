@@ -46,8 +46,10 @@ function New-Fixture([string]$Stage, [string]$Architecture) {
             sha256 = (Get-FileHash $model.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }) }) } |
         ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Stage 'bin/assets/ocr/asset-manifest.json') -Encoding utf8NoBOM
 }
-function Write-Audit([string]$Stage, [string]$Path, [string]$Architecture, [string]$Channel = 'store') {
+function Write-Audit([string]$Stage, [string]$Path, [string]$Architecture, [string]$Channel = 'store',
+    [string]$Family = $identity.PackageFamilyName) {
     @{ SchemaVersion = 1; DistributionChannel = $Channel; PackageVersion = '1.3.2'; Architecture = $Architecture;
+        PackageFamilyName = $Family;
         StaticCrt = $true; StaticQt = $true; NativeValidationRequired = $false;
         InstallFiles = (Get-SnowMsixInventory $Stage) } | ConvertTo-Json -Depth 8 |
         Set-Content -LiteralPath $Path -Encoding utf8NoBOM
@@ -55,7 +57,37 @@ function Write-Audit([string]$Stage, [string]$Path, [string]$Architecture, [stri
 $testRoot = Join-Path $script:SnowMsixRepoRoot ('build/msix-tests-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $testRoot
 try {
-    $identity = Read-SnowMsixIdentity
+    # Synthetic Partner Center fields; the expected PFN is derived from this fixture publisher.
+    $fixtureIdentity = @{
+        Name = 'XiaoMaGe.Fixture'; Publisher = 'CN=9F71D13D-890E-427F-8A6B-397B17EC86A9'
+        PublisherDisplayName = 'Fixture & Publisher'; PackageFamilyName = 'XiaoMaGe.Fixture_hjze004ps22a6'
+        StoreId = '9FIXTURETEST'
+    }
+    $identityPath = Join-Path $testRoot 'test identity.json'
+    $fixtureIdentity | ConvertTo-Json | Set-Content -LiteralPath $identityPath -Encoding utf8NoBOM
+    $identity = Read-SnowMsixIdentity -Path $identityPath
+    $PSDefaultParameterValues = @{'Assert-SnowMsixAuditedStage:PackageFamilyName' = $identity.PackageFamilyName}
+    $blankIdentity = $fixtureIdentity.Clone()
+    foreach ($key in $fixtureIdentity.Keys) { $blankIdentity[$key] = '' }
+    $blankPath = Join-Path $testRoot 'unconfigured.json'
+    $blankIdentity | ConvertTo-Json | Set-Content -LiteralPath $blankPath
+    Require ($null -eq (Read-SnowMsixIdentity -Path $blankPath -AllowUnconfigured)) 'Standalone builds may skip an empty Store identity.'
+    $driver = Join-Path $PSScriptRoot 'package-snow-shot-msix.ps1'
+    $badOutput = Join-Path $testRoot 'invalid-package'
+    Reject { & $driver -IdentityPath $blankPath -OutputDirectory $badOutput } 'Explicit Store builds must reject an empty identity.'
+    Require (-not (Test-Path -LiteralPath $badOutput)) 'Invalid identity must be rejected before staging or publishing.'
+    $invalidPath = Join-Path $testRoot 'invalid.json'
+    foreach ($changes in @(
+        @{ StoreId = '' },
+        @{ PackageFamilyName = 'XiaoMaGe.Fixture_123456789abcd' },
+        @{ Name = 'SnowApps.SnowShot'; PackageFamilyName = 'SnowApps.SnowShot_hjze004ps22a6' },
+        @{ StoreId = '9NRTJ1GBX69V' }
+    )) {
+        $invalid = $fixtureIdentity.Clone()
+        foreach ($key in $changes.Keys) { $invalid[$key] = $changes[$key] }
+        $invalid | ConvertTo-Json | Set-Content -LiteralPath $invalidPath
+        Reject { Read-SnowMsixIdentity -Path $invalidPath -AllowUnconfigured } 'Partial, mismatched and upstream product identities must fail.'
+    }
     # Exercise the real packaging assignment and CMake command together. A single
     # target must remain an array when splatted into a native command.
     $packageAst = [System.Management.Automation.Language.Parser]::ParseFile(
@@ -72,13 +104,16 @@ try {
     }, $true))
     Require ($targetAssignment.Count -eq 1 -and $buildCommand.Count -eq 1) 'Packaging must have one release target selection/build command.'
     $buildInvocation = [scriptblock]::Create($targetAssignment[0].Extent.Text + "`n" + $buildCommand[0].Extent.Text)
-    function Invoke-ReleaseBuildFixture([bool]$Store) {
+    function Invoke-ReleaseBuildFixture([bool]$Store, [bool]$SkipAdditionalPackages = $false) {
         function cmake { [pscustomobject]@{ Arguments = @($args) } }
         $store = $Store
         $buildDirectory = 'fixture-build'
         $Parallelism = 2
         & $buildInvocation
     }
+    $single = Invoke-ReleaseBuildFixture $false $true
+    Require (($single.Arguments -join '|') -ceq '--build|fixture-build|--config|Release|--target|snow_shot|--parallel|2') (
+        'A standalone Full-only release must not build Mini.')
     foreach ($storeFixture in @($true, $false)) {
         $invocation = Invoke-ReleaseBuildFixture $storeFixture
         $targets = if ($storeFixture) { 'snow_shot' } else { 'snow_shot|snow_shot_mini' }
@@ -94,7 +129,8 @@ try {
     $null = New-Item -ItemType Directory -Path $releaseScripts
     $releaseFixture = Join-Path $releaseScripts 'package-release.ps1'
     $fixtureSetup = @'
-param([string]$Architecture = 'x64', [bool]$store = $false, [switch]$StageOnly,
+param([string]$Architecture = 'x64', [bool]$store = $false, [switch]$StageOnly, [switch]$SkipAdditionalPackages,
+    [string]$IdentityPath,
     [string]$packageVersion = '1.3.2', [string]$packageVersionNumeric = '1.3.2',
     [switch]$SkipBuild)
 $repoRoot = $PSScriptRoot
@@ -104,32 +140,34 @@ $Parallelism = 7
     Set-Content -LiteralPath $releaseFixture -Value ($fixtureSetup + "`n" + $releaseHook[0].Extent.Text)
     @'
 [CmdletBinding()]
-param([string]$Architecture, [string]$OutputDirectory, [string]$ExpectedVersion,
+param([string]$Architecture, [string]$OutputDirectory, [string]$ExpectedVersion, [string]$IdentityPath,
     [hashtable]$OcrRuntimeArchives, [int]$Parallelism, [switch]$SkipBuild)
-@{ Architecture = $Architecture; OutputDirectory = $OutputDirectory;
+@{ Architecture = $Architecture; OutputDirectory = $OutputDirectory; IdentityPath = $IdentityPath;
     ExpectedVersion = $ExpectedVersion; OcrRuntimeArchives = $OcrRuntimeArchives;
     Parallelism = $Parallelism; SkipBuild = [bool]$SkipBuild } |
     ConvertTo-Json -Compress | Add-Content -LiteralPath (Join-Path $PSScriptRoot 'calls.jsonl')
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'fail-msix')) { throw 'Injected MSIX packaging failure.' }
 '@ | Set-Content -LiteralPath (Join-Path $releaseScripts 'package-snow-shot-msix.ps1')
     $callLog = Join-Path $releaseScripts 'calls.jsonl'
-    & $releaseFixture
+    & $releaseFixture -IdentityPath $identityPath
     $calls = @(Get-Content -LiteralPath $callLog | ConvertFrom-Json)
     Require ($calls.Count -eq 1 -and $calls[0].Architecture -ceq 'x64' -and
         $calls[0].ExpectedVersion -ceq '1.3.2' -and -not $calls[0].SkipBuild -and
-        $calls[0].Parallelism -eq 7 -and
+        $calls[0].Parallelism -eq 7 -and $calls[0].IdentityPath -ceq $identityPath -and
         $calls[0].OutputDirectory -ceq (Join-Path $releaseScripts 'artifacts/msix/1.3.2') -and
         $calls[0].OcrRuntimeArchives.x64 -ceq (Join-Path $releaseScripts 'verified-runtime.zip')) 'Stable x64 releases must build an unsigned local MSIX using the verified runtime and a separate versioned output folder.'
-    & $releaseFixture -SkipBuild
+    & $releaseFixture -IdentityPath $identityPath -SkipBuild
     $calls = @(Get-Content -LiteralPath $callLog | ConvertFrom-Json)
     Require ($calls.Count -eq 2 -and $calls[1].SkipBuild) 'Release repackaging must forward SkipBuild to the Store packager.'
     & $releaseFixture -Architecture arm64
     & $releaseFixture -store $true
     & $releaseFixture -StageOnly
+    & $releaseFixture -SkipAdditionalPackages
+    & $releaseFixture -IdentityPath $blankPath
     & $releaseFixture -packageVersion '1.3.2-beta'
     Require (@(Get-Content -LiteralPath $callLog).Count -eq 2) 'ARM64, Store stages, staging-only runs and previews must not invoke the release MSIX hook.'
     Set-Content -LiteralPath (Join-Path $releaseScripts 'fail-msix') -Value 'fixture'
-    Reject { & $releaseFixture } 'MSIX failures must fail release packaging.' '*Injected MSIX packaging failure*'
+    Reject { & $releaseFixture -IdentityPath $identityPath } 'MSIX failures must fail release packaging.' '*Injected MSIX packaging failure*'
     $driver = Join-Path $PSScriptRoot 'package-snow-shot-msix.ps1'
     $driverAst = [System.Management.Automation.Language.Parser]::ParseFile(
         $driver, [ref]$null, [ref]$null)
@@ -225,7 +263,6 @@ endif()
         & cmake -P $guardPath
         if ($LASTEXITCODE -ne 0) { throw "Updater build/install channel regression: $channel" }
     }
-    Require ($identity.Name -ceq 'SnowApps.SnowShot' -and $identity.PackageFamilyName -ceq 'SnowApps.SnowShot_3pp9w6ncw7bs0') 'Partner Center identity must remain stable.'
     Require ((ConvertTo-SnowMsixVersion '1.3.2') -ceq '1.3.2.0') 'Application version must map to Store revision zero.'
     foreach ($invalid in @('1.3.2-beta', '1.3.2.1', '1.3.65536', '01.2.3', '0.2.3', '1.2', '999999999999.1.1')) {
         Reject { ConvertTo-SnowMsixVersion $invalid } "Invalid Store version accepted: $invalid"
@@ -260,6 +297,8 @@ endif()
     $noticePath = Join-Path $stage 'share/snow-shot/licenses/LICENSES.txt'
     [IO.File]::WriteAllText($noticePath, 'legitimate third-party license notice for test-helpers/benchmark')
     $audit = Join-Path $testRoot "$architecture-audit.json"
+    Write-Audit $stage $audit $architecture -Family 'Other.Fixture_hjze004ps22a6'
+    Reject { Assert-SnowMsixAuditedStage $stage $audit $architecture } 'A build staged for another package family must fail.'
     Write-Audit $stage $audit arm64
     Reject { Assert-SnowMsixAuditedStage $stage $audit $architecture } 'An ARM64 stage audit must not be accepted for an x64 package.'
     Write-Audit $stage $audit $architecture
@@ -337,6 +376,10 @@ endif()
     Write-SnowMsixManifest $stage $identity '1.3.2' $architecture
     $manifest = [xml](Get-Content -LiteralPath (Join-Path $stage 'AppxManifest.xml') -Raw)
     Require ($manifest.Package.Identity.ProcessorArchitecture -ceq 'x64') 'The Store manifest must target x64.'
+    Require ($manifest.Package.Identity.Name -ceq $fixtureIdentity.Name -and
+        $manifest.Package.Identity.Publisher -ceq $fixtureIdentity.Publisher -and
+        $manifest.Package.Properties.PublisherDisplayName -ceq $fixtureIdentity.PublisherDisplayName -and
+        $manifest.Package.Applications.Application.Id -ceq 'XiaoMaGeScreenshot') 'The manifest must use the supplied publisher and the fork application ID.'
     $ns = [Xml.XmlNamespaceManager]::new($manifest.NameTable)
     $ns.AddNamespace('m', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
     $ns.AddNamespace('uap', 'http://schemas.microsoft.com/appx/manifest/uap/windows10')
@@ -349,7 +392,7 @@ endif()
     Require (($types -join ',') -ceq ((Get-SnowMsixFileExtensions) -join ',')) 'File associations must follow supportedPinFileExtensions.'
     Require ($types -ccontains '.tif' -and $types -ccontains '.tiff') 'Both TIFF suffixes must be registered for file activation.'
     $association = $manifest.SelectSingleNode('//uap3:FileTypeAssociation', $ns)
-    Require ($association.Parameters -ceq '--edit-with-snow-shot "%1"' -and
+    Require ($association.Name -ceq 'xiaomagescreenshotfiles' -and $association.Parameters -ceq '--edit-with-snow-shot "%1"' -and
         $association.MultiSelectModel -ceq 'Document') 'Open with and default file activation must retain typed file arguments.'
     Require ($manifest.SelectNodes('//uap2:SupportedVerbs', $ns).Count -eq 0) 'Only the native Explorer command should contribute an edit menu entry, including when Snow Shot is the default app.'
     $commands = @($manifest.SelectNodes('//desktop4:FileExplorerContextMenus/desktop5:ItemType', $ns))
@@ -360,36 +403,33 @@ endif()
         (Test-Path -LiteralPath (Join-Path $stage $comClass.Path) -PathType Leaf)) 'Packaged COM must load the staged native Explorer command DLL.'
     foreach ($command in $commands) {
         $verb = $command.SelectSingleNode('desktop5:Verb', $ns)
-        Require ($verb.Id -ceq 'EditWithSnowShot' -and $verb.Clsid -ceq $comClass.Id -and
-            $verb.Clsid -ceq '3F1E90A2-7D4B-4F21-9D8A-6B0C5E2F7093') 'Each Explorer verb must activate the registered command CLSID.'
+        Require ($verb.Id -ceq 'EditWithXiaoMaGeScreenshot' -and $verb.Clsid -ceq $comClass.Id -and
+            $verb.Clsid -ceq '51A92F42-9CEF-4A0B-ABFA-7359583DE76B') 'Each Explorer verb must activate the registered fork command CLSID.'
     }
     $minimum = $manifest.SelectSingleNode('//m:TargetDeviceFamily', $ns).MinVersion
     Require ($minimum -ceq '10.0.19041.0') 'The x64 Store package must retain its Windows 10 baseline.'
     $manifestText = $manifest.OuterXml
     Require ($manifestText.Contains('--autostart') -and $manifestText.Contains('SnowShotStartup') -and
-        $manifestText.Contains('snow-shot-store-mcp.exe') -and $manifestText.Contains('mediumIL') -and
+        $manifestText.Contains('xiaomage-screenshot-mcp.exe') -and $manifestText.Contains('mediumIL') -and
         $manifestText.Contains('runFullTrust') -and $manifestText.Contains('microphone') -and
         $manifestText.Contains('webcam')) 'Packaged launch integrations/capabilities must be declared.'
-    $identity.PublisherDisplayName = 'Snow & Apps'
-    Write-SnowMsixManifest $stage $identity '1.3.2' $architecture
-    $escaped = [xml](Get-Content -LiteralPath (Join-Path $stage 'AppxManifest.xml') -Raw)
-    Require ($escaped.Package.Properties.PublisherDisplayName -ceq 'Snow & Apps') 'Manifest metadata must be XML escaped.'
-    $identity.PublisherDisplayName = 'Snow Apps'
-    Write-SnowMsixManifest $stage $identity '1.3.2' $architecture
     if ($SdkSmoke) {
         $package = Join-Path $testRoot "$architecture.msix"
         New-SnowMsixPackage $stage $package $testRoot
         $packedIdentity = Get-SnowMsixPackageIdentity $package
-        Require ($packedIdentity.ProcessorArchitecture -ceq $architecture -and $packedIdentity.Version -ceq '1.3.2.0') 'Real SDK package must retain identity and architecture.'
+        Require ($packedIdentity.Name -ceq $fixtureIdentity.Name -and $packedIdentity.Publisher -ceq $fixtureIdentity.Publisher -and
+            $packedIdentity.ProcessorArchitecture -ceq $architecture -and $packedIdentity.Version -ceq '1.3.2.0') 'Real SDK package must retain publisher, name, version and architecture.'
         $dumpPath = Join-Path $testRoot "$architecture-resources.xml"
         Invoke-SnowMsixTool 'makepri.exe' @('dump', '/if', (Join-Path $stage 'resources.pri'), '/of', $dumpPath, '/dt', 'detailed', '/o')
         $dump = Get-Content -LiteralPath $dumpPath -Raw
         Require ($dump.Contains('zh-CN') -and $dump.Contains('zh-TW') -and $dump.Contains('en-US') -and
-            $dump.Contains('Images and text documents')) 'Compiled PRI must retain all language candidates.'
+            $dump.Contains('Images and text documents') -and $dump.Contains('小马哥截图')) 'Compiled PRI must retain the localized brand and all language candidates.'
     }
     foreach ($language in @('en-US', 'zh-CN', 'zh-TW')) {
         $resources = [xml](Get-Content -LiteralPath (Join-Path $script:SnowMsixRepoRoot "snow_shot/packaging/msix/Strings/$language/Resources.resw") -Raw)
         Require (@($resources.root.data).Count -eq 4 -and @($resources.root.data | Where-Object { [string]::IsNullOrWhiteSpace($_.value) }).Count -eq 0) 'All manifest languages require complete resource strings.'
+        Require (($resources.root.data | Where-Object name -ceq 'DisplayName').value -ceq '小马哥截图') "The Store display name must use the fork brand for $language."
+        Require (($resources.root.data | Where-Object name -ceq 'EditVerb').value.Contains('小马哥截图')) "The edit verb must use the fork brand for $language."
     }
     $assetRoot = Join-Path $script:SnowMsixRepoRoot 'snow_shot/packaging/msix/Assets'
     $source = Get-Content -LiteralPath (Join-Path $assetRoot 'source.json') -Raw | ConvertFrom-Json

@@ -9,7 +9,8 @@ param(
     [ValidateSet('standalone', 'store')][string]$DistributionChannel = 'standalone',
     [switch]$StageOnly,
     [switch]$SkipAdditionalPackages,
-    [switch]$PrepareOcrRuntimeOnly
+    [switch]$PrepareOcrRuntimeOnly,
+    [string]$IdentityPath = (Join-Path $PSScriptRoot '../snow_shot/packaging/msix/store-identity.json')
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,6 +21,12 @@ if ($PrepareOcrRuntimeOnly) {
     return
 }
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+. (Join-Path $PSScriptRoot 'snow-shot-store-identity.ps1')
+$storeIdentity = $null
+if ($store) {
+    $IdentityPath = (Resolve-Path -LiteralPath $IdentityPath).Path
+    $storeIdentity = Read-SnowMsixIdentity -Path $IdentityPath
+}
 . (Join-Path $PSScriptRoot "snow-build-environment.ps1")
 $windowsTarget = Get-SnowWindowsTarget -Architecture $Architecture
 if ($store -and -not $StageOnly) { throw 'Use package-snow-shot-msix.ps1 to package the Store channel.' }
@@ -82,7 +89,7 @@ function Assert-SnowNativeStartup {
             } finally { $process.Dispose() }
         }
         $identity = & $probeDistribution
-        $family = 'SnowApps.SnowShot_3pp9w6ncw7bs0'
+        $family = $storeIdentity.PackageFamilyName
         $localState = (Join-Path $env:LOCALAPPDATA "Packages/$family/LocalState").Replace('\', '/')
         if ($identity.packageFamily -cne $family -or
             $identity.crashCaptureDirectory.Replace('\', '/') -ine "$localState/logs/crashes" -or
@@ -110,6 +117,9 @@ function Assert-SnowNativeStartup {
             File = (Join-Path $Stage "bin/$Executable.exe")
             Arguments = @('--administrator-helper')
             ExpectedExitCode = 2
+        }, @{
+            File = (Join-Path $Stage 'bin/snow-shot-mcp.exe')
+            Arguments = @("--verify-package-family=$family")
         })
     }
     foreach ($probe in $probes) {
@@ -430,6 +440,7 @@ if (-not $SkipBuild) {
     $configureArguments = @(Get-SnowConfigureArguments -Preset $releasePreset `
         -BuildDirectory $buildDirectory)
     $configureArguments += "-DSNOW_SHOT_OCR_ASSET_MANIFEST=$($ocrAssetManifestPath.Replace('\', '/'))"
+    if ($store) { $configureArguments += "-DSNOW_SHOT_STORE_IDENTITY_FILE:FILEPATH=$($IdentityPath.Replace('\', '/'))" }
     & cmake @configureArguments
     if ($LASTEXITCODE -ne 0) {
         throw "Snow Shot release configuration failed."
@@ -454,6 +465,9 @@ $requiredCacheEntries = @(
     "QT_FEATURE_timezone_locale:INTERNAL=OFF"
 )
 $cache = Get-Content -LiteralPath $cachePath
+if ($store -and $cache -cnotcontains "SNOW_SHOT_STORE_PACKAGE_FAMILY:INTERNAL=$($storeIdentity.PackageFamilyName)") {
+    throw 'The cached Store package family differs from the selected Partner Center identity. Reconfigure without -SkipBuild.'
+}
 if ($cache -notcontains "SNOW_SHOT_DISTRIBUTION_CHANNEL:STRING=$DistributionChannel" -and
     ($store -or $cache -cmatch '^SNOW_SHOT_DISTRIBUTION_CHANNEL:STRING=')) {
     throw 'The configured distribution channel differs from the packaging target.'
@@ -539,6 +553,13 @@ $expectedBinaryMetadata = @{
     LegalCopyright = "Copyright (C) 2025-2026 mg-chao"
     OriginalFilename = "snow_shot.exe"
     ProductName = "Snow Shot"
+}
+if ($store) {
+    $resources = [xml](Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../snow_shot/packaging/msix/Strings/en-US/Resources.resw'))
+    $storeName = $resources.SelectSingleNode('/root/data[@name="DisplayName"]/value').InnerText
+    $expectedBinaryMetadata.CompanyName = $storeIdentity.PublisherDisplayName
+    $expectedBinaryMetadata.ProductName = $storeName
+    $expectedBinaryMetadata.FileDescription = $storeName
 }
 foreach ($property in $expectedBinaryMetadata.Keys) {
     if ($versionInfo.$property -ne $expectedBinaryMetadata[$property]) {
@@ -1360,6 +1381,7 @@ if ($StageOnly) {
     $stageFiles = Get-ReleaseTreeFileManifest -Root $stage
     $stageAuditPath = Join-Path $buildDirectory "$DistributionChannel-stage.manifest.json"
     [ordered]@{ SchemaVersion = 1; DistributionChannel = $DistributionChannel; PackageVersion = $packageVersion;
+        PackageFamilyName = $(if ($store) { $storeIdentity.PackageFamilyName });
         Architecture = $Architecture; Preset = $releasePreset; InstallFiles = $stageFiles;
         NativeValidationRequired = (-not $nativeTarget); StaticCrt = $true; StaticQt = $true;
         Qt = $qtStamp; OcrRuntimeVersion = $ocrRuntimeVersion; OcrDefaultModelId = $ocrDefaultModelId } |
@@ -1586,12 +1608,15 @@ if (-not $SkipAdditionalPackages) {
 
 # Store staging returns above; it must never invoke this release step recursively.
 if (-not $store -and -not $StageOnly -and -not $SkipAdditionalPackages -and $Architecture -eq 'x64') {
-    if ($packageVersion -ceq $packageVersionNumeric) {
+    if ($packageVersion -cne $packageVersionNumeric) {
+        Write-Output 'Skipping MSIX generation: the Store channel requires a stable numeric version.'
+    } elseif (Read-SnowMsixIdentity -Path $IdentityPath -AllowUnconfigured) {
         & (Join-Path $PSScriptRoot 'package-snow-shot-msix.ps1') -Architecture x64 `
+            -IdentityPath $IdentityPath `
             -OutputDirectory (Join-Path $repoRoot "artifacts/msix/$packageVersion") `
             -ExpectedVersion $packageVersion -OcrRuntimeArchives @{ x64 = $runtimeArchivePath } `
             -Parallelism $Parallelism -SkipBuild:$SkipBuild
     } else {
-        Write-Output 'Skipping MSIX generation: the Store channel requires a stable numeric version.'
+        Write-Output 'Skipping optional MSIX generation until the personal Partner Center identity is configured.'
     }
 }

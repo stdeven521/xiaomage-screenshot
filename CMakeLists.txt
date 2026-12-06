@@ -26,9 +26,15 @@ set(SNOW_SHOT_VERSION_NUMERIC "${CMAKE_MATCH_1}")
 set(SNOW_SHOT_DISTRIBUTION_CHANNEL "standalone" CACHE STRING
     "Snow Shot Windows distribution channel: standalone or store.")
 set_property(CACHE SNOW_SHOT_DISTRIBUTION_CHANNEL PROPERTY STRINGS standalone store)
-set(SNOW_SHOT_PRIVACY_POLICY_URL "https://snowshot.top/privacy.html" CACHE STRING
-    "Public HTTPS privacy policy URL for Snow Shot.")
-if(NOT SNOW_SHOT_PRIVACY_POLICY_URL MATCHES "^https://[A-Za-z0-9][A-Za-z0-9./_-]*$")
+if(SNOW_SHOT_DISTRIBUTION_CHANNEL STREQUAL "store")
+    set(_snow_default_privacy_url "")
+else()
+    set(_snow_default_privacy_url "https://snowshot.top/privacy.html")
+endif()
+set(SNOW_SHOT_PRIVACY_POLICY_URL "${_snow_default_privacy_url}" CACHE STRING
+    "Public HTTPS privacy policy URL for this distribution.")
+if((SNOW_SHOT_PRIVACY_POLICY_URL OR NOT SNOW_SHOT_DISTRIBUTION_CHANNEL STREQUAL "store")
+        AND NOT SNOW_SHOT_PRIVACY_POLICY_URL MATCHES "^https://[A-Za-z0-9][A-Za-z0-9./_-]*$")
     message(FATAL_ERROR "SNOW_SHOT_PRIVACY_POLICY_URL must be a public HTTPS URL")
 endif()
 if(NOT SNOW_SHOT_DISTRIBUTION_CHANNEL MATCHES "^(standalone|store)$")
@@ -44,8 +50,20 @@ if(SNOW_SHOT_DISTRIBUTION_CHANNEL STREQUAL "store")
     if(NOT SNOW_SHOT_VERSION STREQUAL SNOW_SHOT_VERSION_NUMERIC)
         message(FATAL_ERROR "The Store channel requires a stable numeric Snow Shot version")
     endif()
+    set(SNOW_SHOT_STORE_IDENTITY_FILE "${CMAKE_CURRENT_SOURCE_DIR}/snow_shot/packaging/msix/store-identity.json"
+        CACHE FILEPATH "Partner Center identity for the personal Microsoft Store package.")
+    set(_snow_identity_reader "${CMAKE_CURRENT_SOURCE_DIR}/scripts/snow-shot-store-identity.ps1")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${SNOW_SHOT_STORE_IDENTITY_FILE}" "${_snow_identity_reader}")
+    find_program(_snow_store_pwsh NAMES pwsh REQUIRED)
+    execute_process(COMMAND "${_snow_store_pwsh}" -NoProfile -File "${_snow_identity_reader}"
+            -StoreIdentityFileForCMake "${SNOW_SHOT_STORE_IDENTITY_FILE}"
+        OUTPUT_VARIABLE _snow_store_family OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    set(SNOW_SHOT_STORE_PACKAGE_FAMILY "${_snow_store_family}" CACHE INTERNAL
+        "Validated package family compiled into the Store app and its MCP bridge." FORCE)
     set(_SNOW_SHOT_CONFIGURED_STORE_BUILD 1)
 else()
+    unset(SNOW_SHOT_STORE_PACKAGE_FAMILY CACHE)
     set(_SNOW_SHOT_CONFIGURED_STORE_BUILD 0)
 endif()
 set(SNOW_SHOT_PRODUCT_NAME "Snow Shot")

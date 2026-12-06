@@ -132,8 +132,7 @@ endif()
 if(WIN32)
     set(SNOW_SHOT_PRODUCT_NAME "Snow Shot Mini")
     set(SNOW_SHOT_EXECUTABLE_NAME snow_shot_mini)
-    configure_file(resources/windows-app-resource.rc.in
-        "${CMAKE_CURRENT_BINARY_DIR}/generated/windows-mini-app-resource.rc" @ONLY)
+    snow_configure_windows_app_resource("${CMAKE_CURRENT_BINARY_DIR}/generated/windows-mini-app-resource.rc")
     target_sources(snow_shot_mini PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}/generated/windows-mini-app-resource.rc")
     set(SNOW_SHOT_PRODUCT_NAME "Snow Shot")

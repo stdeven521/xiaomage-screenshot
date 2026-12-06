@@ -27,6 +27,15 @@ async fn run() -> Result<()> {
     for argument in std::env::args().skip(1) {
         match argument.as_str() {
             "--launch-app" => launch_app = true,
+            #[cfg(feature = "store")]
+            probe if probe.starts_with("--verify-package-family=") => {
+                anyhow::ensure!(
+                    app_client::package_family_name().as_deref()
+                        == probe.strip_prefix("--verify-package-family="),
+                    "MCP bridge was built for a different Store package family."
+                );
+                return Ok(());
+            }
             "--help" | "-h" => {
                 eprintln!(
                     "{} [--launch-app]\n  --launch-app  Start the adjacent {} app when unavailable; saved MCP enablement is respected.",

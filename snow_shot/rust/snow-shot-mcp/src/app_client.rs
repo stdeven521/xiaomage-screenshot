@@ -659,7 +659,7 @@ fn default_descriptor_path() -> PathBuf {
 }
 
 fn packaged_descriptor_path(local: PathBuf, family: &str) -> PathBuf {
-    if !local.is_absolute() {
+    if !local.is_absolute() || family.is_empty() {
         return PathBuf::new();
     }
     local
@@ -668,7 +668,7 @@ fn packaged_descriptor_path(local: PathBuf, family: &str) -> PathBuf {
         .join("LocalState/mcp/snow-shot-mcp.json")
 }
 
-fn package_family_name() -> Option<String> {
+pub(crate) fn package_family_name() -> Option<String> {
     #[cfg(windows)]
     {
         #[link(name = "kernel32")]
@@ -686,7 +686,11 @@ fn package_family_name() -> Option<String> {
             }
         }
     }
-    cfg!(feature = "store").then(|| "SnowApps.SnowShot_3pp9w6ncw7bs0".to_owned())
+    cfg!(feature = "store").then(|| {
+        option_env!("SNOW_SHOT_STORE_PACKAGE_FAMILY")
+            .unwrap_or_default()
+            .to_owned()
+    })
 }
 
 #[cfg(test)]
@@ -695,11 +699,24 @@ mod tests {
     use crate::wire::{read_frame, write_frame};
     use interprocess::local_socket::{ListenerOptions, Stream};
     use serde_json::json;
+    #[cfg(feature = "store")]
+    #[test]
+    fn unpackaged_store_bridge_uses_build_family() {
+        let expected = option_env!("SNOW_SHOT_STORE_PACKAGE_FAMILY").unwrap_or_default();
+        assert_eq!(package_family_name().as_deref(), Some(expected));
+        if expected.is_empty() {
+            assert!(
+                packaged_descriptor_path(std::env::temp_dir(), expected)
+                    .as_os_str()
+                    .is_empty()
+            );
+        }
+    }
     #[test]
     fn store_descriptor_is_stable_and_separate_from_desktop() {
         let local = std::env::temp_dir().join("snow-shot-store-descriptor-test");
         assert!(local.is_absolute());
-        let family = "SnowApps.SnowShot_3pp9w6ncw7bs0";
+        let family = "XiaoMaGe.Fixture_123456789abcd";
         let path = packaged_descriptor_path(local.clone(), family);
         assert_eq!(
             path,
@@ -719,7 +736,7 @@ mod tests {
     fn store_descriptor_rejects_missing_or_relative_local_data() {
         for local in [PathBuf::new(), PathBuf::from("local-data")] {
             assert!(
-                packaged_descriptor_path(local, "SnowApps.SnowShot_family")
+                packaged_descriptor_path(local, "Example.Fixture_family")
                     .as_os_str()
                     .is_empty()
             );
@@ -730,7 +747,7 @@ mod tests {
             PathBuf::from(r"C:local-data"),
         ] {
             assert!(
-                packaged_descriptor_path(local, "SnowApps.SnowShot_family")
+                packaged_descriptor_path(local, "Example.Fixture_family")
                     .as_os_str()
                     .is_empty()
             );

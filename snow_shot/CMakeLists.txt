@@ -13,6 +13,19 @@ cmake_minimum_required(VERSION 3.30)
 
 project(snow_shot VERSION ${SNOW_SHOT_VERSION_NUMERIC} LANGUAGES CXX)
 
+if(SNOW_SHOT_DISTRIBUTION_CHANNEL STREQUAL "store")
+    # The package and native UI share the reserved product name, including before Qt loads translations.
+    set(_store_resources "${CMAKE_CURRENT_SOURCE_DIR}/packaging/msix/Strings/en-US/Resources.resw")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_store_resources}")
+    file(READ "${_store_resources}" _store_resource_xml)
+    string(REGEX MATCH "name=\"DisplayName\"[^>]*><value>([^<]+)</value>" _display_name "${_store_resource_xml}")
+    if(NOT _display_name)
+        message(FATAL_ERROR "Missing MSIX DisplayName for the Store build.")
+    endif()
+    set(_snow_store_display_name "${CMAKE_MATCH_1}")
+    add_compile_definitions("SNOW_SHOT_STORE_PACKAGE_FAMILY=\"${SNOW_SHOT_STORE_PACKAGE_FAMILY}\""
+        "SNOW_SHOT_STORE_DISPLAY_NAME=\"${_snow_store_display_name}\"")
+endif()
 add_compile_definitions(SNOW_SHOT_CONFIGURED_STORE_BUILD=${_SNOW_SHOT_CONFIGURED_STORE_BUILD}
     "SNOW_SHOT_PRIVACY_POLICY_URL=\"${SNOW_SHOT_PRIVACY_POLICY_URL}\"")
 
@@ -414,6 +427,7 @@ if(SNOW_SHOT_ENABLE_MCP)
     set(_snow_shot_mcp_features)
     if(SNOW_SHOT_DISTRIBUTION_CHANNEL STREQUAL "store")
         list(APPEND _snow_shot_mcp_features store)
+        set(_snow_shot_mcp_environment "SNOW_SHOT_STORE_PACKAGE_FAMILY=${SNOW_SHOT_STORE_PACKAGE_FAMILY}")
     endif()
     snow_add_rust_executable(snow_shot_mcp
         PACKAGE snow-shot-mcp
@@ -423,6 +437,7 @@ if(SNOW_SHOT_ENABLE_MCP)
         REPRODUCIBLE
         SIZE_OPTIMIZED
         FEATURES ${_snow_shot_mcp_features}
+        ENVIRONMENT ${_snow_shot_mcp_environment}
     )
 endif()
 
@@ -1172,6 +1187,10 @@ if(SNOW_SHOT_BUILD_TESTS)
             src/platform/windows/administratorlaunch.cpp)
         target_include_directories(snow-shot-store-platform-tests PRIVATE include)
         target_compile_definitions(snow-shot-store-platform-tests PRIVATE SNOW_SHOT_STORE_BUILD=1)
+        if(NOT SNOW_SHOT_DISTRIBUTION_CHANNEL STREQUAL "store")
+            target_compile_definitions(snow-shot-store-platform-tests PRIVATE
+                "SNOW_SHOT_STORE_PACKAGE_FAMILY=\"XiaoMaGe.Fixture_123456789abcd\"")
+        endif()
         target_link_libraries(snow-shot-store-platform-tests PRIVATE snow_shot_shortcuts
             Qt6::Core Qt6::Network taskschd ole32 oleaut32 advapi32 shell32 uuid comsuppw windowsapp)
         add_test(NAME snow-shot-store-platform-tests COMMAND snow-shot-store-platform-tests)
@@ -2244,11 +2263,25 @@ if(SNOW_SHOT_BUILD_TESTS)
 endif()
 
 if(WIN32)
-    configure_file(
-        resources/windows-app-resource.rc.in
-        "${CMAKE_CURRENT_BINARY_DIR}/generated/windows-app-resource.rc"
-        @ONLY
-    )
+    function(snow_configure_windows_app_resource output)
+        set(SNOW_SHOT_FILE_DESCRIPTION "${SNOW_SHOT_PRODUCT_NAME} screenshot utility")
+        if(SNOW_SHOT_DISTRIBUTION_CHANNEL STREQUAL "store")
+            file(READ "${SNOW_SHOT_STORE_IDENTITY_FILE}" _identity)
+            string(JSON SNOW_SHOT_VENDOR GET "${_identity}" PublisherDisplayName)
+            set(SNOW_SHOT_PRODUCT_NAME "${_snow_store_display_name}")
+            set(SNOW_SHOT_FILE_DESCRIPTION "${_snow_store_display_name}")
+        endif()
+        # RC represents a literal quote with two quotes, and interprets backslash escapes.
+        foreach(_field SNOW_SHOT_VENDOR SNOW_SHOT_PRODUCT_NAME SNOW_SHOT_FILE_DESCRIPTION)
+            string(REPLACE "\\" "\\\\" ${_field} "${${_field}}")
+            string(REPLACE "\"" "\"\"" ${_field} "${${_field}}")
+            string(REPLACE "\r" "\\r" ${_field} "${${_field}}")
+            string(REPLACE "\n" "\\n" ${_field} "${${_field}}")
+            string(REPLACE "\t" "\\t" ${_field} "${${_field}}")
+        endforeach()
+        configure_file(resources/windows-app-resource.rc.in "${output}" @ONLY)
+    endfunction()
+    snow_configure_windows_app_resource("${CMAKE_CURRENT_BINARY_DIR}/generated/windows-app-resource.rc")
     target_sources(snow_shot PRIVATE
         resources/app-icon.ico
         "${CMAKE_CURRENT_BINARY_DIR}/generated/windows-app-resource.rc"

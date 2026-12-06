@@ -59,6 +59,8 @@ cd xiaomage-screenshot
 
 Windows 构建需要 Visual Studio 2026 / MSVC、CMake 4.2+、Rust 1.97.1，以及仓库管理的 Qt 和 vcpkg 依赖。具体版本、环境准备和平台注意事项见[开发指南](docs/development.md)、[仓库构建约定](AGENTS.md)、[Windows ARM64 指南](docs-windows-arm64-build.md)与 [macOS 指南](docs-macos-build.md)。开发构建产物不能直接视为可分发安装包。
 
+Windows 商店版的显示名称为「小马哥截图」。维护者可按[MSIX 打包指南](docs/snow-shot-msix.md)填写 Partner Center 产品标识、生成 x64 包并检查商店资源。
+
 ## 上游与许可
 
 感谢 Snow Shot 作者 mg-chao 及各依赖项目的贡献。原项目介绍和功能文档保留在 [README.upstream.md](README.upstream.md) 与[上游中文说明](README.upstream.zh-CN.md)；其中的发布下载链接指向上游版本。

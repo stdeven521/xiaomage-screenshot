@@ -1,6 +1,7 @@
 # Shared manifest, payload, and SDK operations; importing this file performs no packaging.
 Set-StrictMode -Version Latest
 $script:SnowMsixRepoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+. (Join-Path $PSScriptRoot 'snow-shot-store-identity.ps1')
 . (Join-Path $PSScriptRoot 'snow-shot-ocr-release-runtime.ps1')
 
 function ConvertTo-SnowMsixVersion {
@@ -17,21 +18,6 @@ function ConvertTo-SnowMsixVersion {
     }
     if ([int]$parts[0] -eq 0) { throw 'Microsoft Store requires a nonzero major version.' }
     return "$($parts[0]).$($parts[1]).$($parts[2]).0"
-}
-
-function Read-SnowMsixIdentity {
-    param([string]$Path = (Join-Path $script:SnowMsixRepoRoot 'snow_shot/packaging/msix/store-identity.json'))
-    $identity = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
-    foreach ($name in @('Name', 'Publisher', 'PublisherDisplayName', 'PackageFamilyName', 'StoreId')) {
-        if (-not $identity.PSObject.Properties[$name] -or
-            [string]::IsNullOrWhiteSpace($identity.$name)) { throw "Missing Store identity field: $name" }
-    }
-    if ($identity.Name -cnotmatch '^[A-Za-z0-9.-]{3,50}$' -or
-        $identity.Publisher -notmatch '^CN=\S' -or $identity.Publisher.Length -gt 8192 -or
-        $identity.PublisherDisplayName.Length -gt 256 -or
-        $identity.PackageFamilyName -cnotmatch ('^' + [regex]::Escape($identity.Name) + '_[a-z0-9]{13}$') -or
-        $identity.StoreId -cnotmatch '^[A-Z0-9]{12}$') { throw 'Invalid Microsoft Store identity.' }
-    return $identity
 }
 
 function Get-SnowMsixFileExtensions {
@@ -115,10 +101,12 @@ function Test-SnowMsixPeImage {
 
 function Assert-SnowMsixAuditedStage {
     param([Parameter(Mandatory)][string]$Stage, [Parameter(Mandatory)][string]$AuditPath,
-        [Parameter(Mandatory)][ValidateSet('x64')][string]$Architecture)
+        [Parameter(Mandatory)][ValidateSet('x64')][string]$Architecture,
+        [Parameter(Mandatory)][string]$PackageFamilyName)
     $audit = Get-Content -LiteralPath $AuditPath -Raw | ConvertFrom-Json
     if ($audit.SchemaVersion -ne 1 -or $audit.DistributionChannel -cne 'store' -or
-        $audit.Architecture -cne $Architecture -or -not $audit.StaticCrt -or -not $audit.StaticQt) {
+        $audit.Architecture -cne $Architecture -or -not $audit.StaticCrt -or -not $audit.StaticQt -or
+        -not $audit.PSObject.Properties['PackageFamilyName'] -or $audit.PackageFamilyName -cne $PackageFamilyName) {
         throw 'MSIX requires the audited static Store stage for the selected architecture.'
     }
     $null = ConvertTo-SnowMsixVersion $audit.PackageVersion
@@ -215,7 +203,7 @@ function Write-SnowMsixManifest {
     $text = $text.Replace('@FileTypes@', ($types -join "`n"))
     $menuTypes = @($extensions | ForEach-Object {
         "            <desktop5:ItemType Type=`"$_`">`n" +
-        '              <desktop5:Verb Id="EditWithSnowShot" Clsid="3F1E90A2-7D4B-4F21-9D8A-6B0C5E2F7093" />' + "`n" +
+        '              <desktop5:Verb Id="EditWithXiaoMaGeScreenshot" Clsid="51A92F42-9CEF-4A0B-ABFA-7359583DE76B" />' + "`n" +
         '            </desktop5:ItemType>'
     })
     $text = $text.Replace('@ContextMenuItemTypes@', ($menuTypes -join "`n"))

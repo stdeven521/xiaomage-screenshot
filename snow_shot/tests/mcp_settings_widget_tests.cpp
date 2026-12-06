@@ -98,11 +98,13 @@ void mcpSettingsWidget() {
         require(QDir::isAbsolutePath(localAppData), "Store fixture has an absolute LOCALAPPDATA");
         const QString expectedCommand =
             QDir(localAppData)
-                .filePath(QStringLiteral("Microsoft/WindowsApps/snow-shot-store-mcp.exe"));
+                .filePath(QStringLiteral("Microsoft/WindowsApps/xiaomage-screenshot-mcp.exe"));
+        const auto packageFamily = snow_shot::app::distribution::packageFamilyName();
+        require(!packageFamily.isEmpty(), "Store fixture has a package family");
         expectedStoreDescriptor = QDir::toNativeSeparators(
             QDir(localAppData)
-                .filePath(QStringLiteral(
-                    "Packages/SnowApps.SnowShot_3pp9w6ncw7bs0/LocalState/mcp/snow-shot-mcp.json")));
+                .filePath(QStringLiteral("Packages/%1/LocalState/mcp/snow-shot-mcp.json")
+                              .arg(packageFamily)));
         require(server.value(QStringLiteral("command")).toString() == expectedCommand &&
                     server.value(QStringLiteral("args")).toArray().isEmpty(),
                 "Store JSON uses the stable execution alias without installation-path arguments");

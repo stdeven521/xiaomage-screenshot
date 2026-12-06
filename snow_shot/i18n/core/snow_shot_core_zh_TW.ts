@@ -142,6 +142,10 @@ so every moment on screen can be expressed clearly and shared easily</source>
             <translation>開啟 Microsoft Store</translation>
         </message>
         <message>
+            <source>Open-source licenses</source>
+            <translation>開放原始碼授權條款</translation>
+        </message>
+        <message>
             <source>Pin to screen</source>
             <translation>固定到螢幕</translation>
         </message>

@@ -44,7 +44,7 @@ Pushing a version tag does not start a GitHub Actions build or create a release
 draft. The remaining Actions workflows handle package-manager publication and
 verification.
 
-Stable Windows x64 packaging also builds the Store preset and saves an unsigned
+When the fork's Partner Center identity is configured, stable Windows x64 packaging also builds the Store preset and saves an unsigned
 MSIX, its SHA-256 sidecar and audit manifest in `artifacts/msix/<version>/` for
 later Microsoft Store submission. These files remain local during GitHub/Gitee
 publication. See [Store packaging](snow-shot-msix.md) for SDK prerequisites and

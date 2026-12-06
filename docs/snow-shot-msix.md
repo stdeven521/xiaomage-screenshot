@@ -1,24 +1,20 @@
-# Publish Snow Shot to Microsoft Store
+# 将「小马哥截图」发布到 Microsoft Store
 
-The Store release contains Snow Shot Full for x64. Microsoft Store
-manages installation, updates and removal. Standalone NSIS and portable releases
-remain available through their existing release process.
+此仓库使用 x64 MSIX 发布 Windows 商店版。开始菜单和商店包的显示名称为「小马哥截图」，图标使用个人版的天蓝色 M。微软在商店认证通过后为分发的包签名。
 
-## Before you build
+## 首次配置商店产品
 
-Verify the reserved product's identity in Partner Center against
-`snow_shot/packaging/msix/store-identity.json`:
+在 Partner Center 创建 **MSIX 或 PWA 应用**，预留名称 **小马哥截图**。在该产品的 **Product management → Product identity** 中逐项复制下面五个值，填入 `snow_shot/packaging/msix/store-identity.json`。首次签出时字段为空。也可使用相同结构的 JSON 文件并在打包时指定 `-IdentityPath`。若实际预留名不同，打包前需同步修改商店显示名称及对应的本地化资源。[微软产品标识说明](https://learn.microsoft.com/en-us/windows/apps/publish/view-app-identity-details)
 
-| Field | Value |
+| JSON 字段 | Partner Center 对应项 |
 | --- | --- |
-| Package name | `SnowApps.SnowShot` |
-| Publisher | `CN=E1F3693C-C740-4D31-B5DA-7520890E22DC` |
-| Publisher display name | `Snow Apps` |
-| Package family | `SnowApps.SnowShot_3pp9w6ncw7bs0` |
-| Store product ID | `9NRTJ1GBX69V` |
+| `Name` | Package/Identity/Name |
+| `Publisher` | Package/Identity/Publisher，保留完整的 `CN=…` |
+| `PublisherDisplayName` | Package/Properties/PublisherDisplayName |
+| `PackageFamilyName` | Package Family Name (PFN) |
+| `StoreId` | Store ID，在商店链接一栏也可找到 |
 
-Keep this identity across releases. A change also affects startup, MCP and access
-to existing Store data.
+后续更新沿用同一个产品身份。包系列名关系到开机启动、MCP 连接和用户已有的商店版数据。
 
 Use PowerShell 7.2+, the repository's Windows build toolchain, static Qt and
 vcpkg dependencies, and Windows SDK 10.0.26100.0 or newer with MakeAppx, MakePri
@@ -33,21 +29,15 @@ pwsh -File scripts/bootstrap.ps1 -Architecture x64 -Preset snow-shot-msvc-store-
 
 Rebuild afterward without `-SkipBuild`.
 
-Before submission, review the [English privacy policy](snow-shot-privacy-policy.en.md),
-[Chinese privacy policy](snow-shot-privacy-policy.zh-CN.md), and internal
-[publisher review appendix](snow-shot-privacy-publisher-review.md). Confirm the
-outstanding deployment facts and approve the public text. Publish it through the
-website project at `D:\snow-apps-site`, then verify the live page at
-`https://snowshot.top/privacy.html`. Local package and website builds do not confirm
-live publication or how the deployed service handles data.
+送审时另需本项目已公开的 HTTPS 隐私政策网址。可在重新打包前设置环境变量 `XIAOMAGE_STORE_PRIVACY_URL`，将同一个网址用于应用的「关于」页和商店资料。未设置时，商店包的「关于」页会隐藏隐私政策链接。政策应说明本地截图、录屏、OCR，以及用户主动调用自定义翻译 API 时发送的数据。
 
-## Build the submission package
+## 构建送审包
 
-Stable x64 release packaging through `scripts/package-snow-shot.ps1` (including
+After the default identity has been filled in, stable x64 release packaging through `scripts/package-snow-shot.ps1` (including
 `stage-snow-shot-release.ps1` and the local release publisher) also builds the Store
 preset and generates an unsigned MSIX. It reuses the verified x64 OCR runtime and
 saves the package, SHA-256 sidecar and `store-packages.manifest.json` under
-`artifacts/msix/<version>/`. These files stay local for a later manual Store
+`artifacts/msix/<version>/`. With the empty template, standalone builds skip this extra packaging step. These files stay local for a later manual Store
 submission; the publisher does not upload them to GitHub, Gitee or Microsoft Store.
 ARM64 and preview releases keep their existing standalone outputs.
 
@@ -56,15 +46,13 @@ must already contain the same release version. The Store build uses
 `build/snow-shot-msvc-store-release` even when a custom standalone build directory
 is selected. Staging-only operations do not generate another MSIX.
 
-To generate only the Store package, run from the repository root:
+只构建商店版时，在仓库根目录执行以下命令。
 
 ```powershell
 pwsh -File scripts/package-snow-shot-msix.ps1
 ```
 
-The command builds the x64 Store preset and writes an unsigned `.msix` package,
-a SHA-256 sidecar and `store-packages.manifest.json` to `artifacts/msix/packages`.
-The package includes English, Simplified Chinese and Traditional Chinese resources.
+脚本会在 `artifacts/msix/packages` 下生成送审用的 `XiaoMaGe-Screenshot-<version>-windows-x64.msix`、SHA-256 校验文件和 `store-packages.manifest.json`。包内含简体中文、繁体中文和英文资源，可将生成的未签名 MSIX 上传到 Partner Center。
 
 | Package | Minimum Windows version |
 | --- | --- |
@@ -177,7 +165,7 @@ pwsh -File scripts/test-windows-release-workflow.ps1
 ```
 
 The SDK fixture checks resource generation, packing and unpacking for x64 with
-synthetic executables. It does not certify Snow Shot. A release also needs the
+synthetic executables. A release also needs the
 optimized production build and audited x64 package, followed by installation
 tests on real systems.
 
@@ -193,7 +181,7 @@ Before submission:
   shortcuts, capture, annotation, pinning and recording.
 - Check denied microphone/camera access, startup enable/disable, user-disabled and
   policy-disabled startup, and Explorer's Edit action. Right-click supported image
-  and text files with another app set as their default: check Edit with Snow Shot
+  and text files with another app set as their default and check the 小马哥截图 edit command
   in Windows 10's classic menu and Windows 11's modern menu and Show more options.
   Test multiple selections, Unicode paths and paths containing spaces; unsupported
   files and folders must not offer the command. Verify the MCP alias with a
@@ -214,21 +202,21 @@ scripts do not run WACK, upload to Partner Center or complete publisher review.
 ## Store behavior and recovery limits
 
 Startup is initially disabled. Users can enable it in Settings, subject to Windows
-policy. The package declares supported file types and an Explorer Edit with Snow Shot
+policy. The package declares supported file types and an Explorer 小马哥截图 edit
 command without changing the user's default file associations. The native
 `SnowShotExplorerCommand.dll` implements `IExplorerCommand` and is registered by
 the MSIX manifest for both classic menus and the Windows 11 modern menu. Windows
-manages registration and removes it when the package is uninstalled; Snow Shot
+manages registration and removes it when the package is uninstalled. 小马哥截图
 does not write runtime shell registrations. See Microsoft's
 [packaged Explorer command guidance](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/integrate-packaged-app-with-file-explorer).
 MCP uses the console alias
-`snow-shot-store-mcp.exe`.
+`xiaomage-screenshot-mcp.exe`.
 
 The Store build uses separate default settings/data locations from the standalone
 app. It omits administrator launch and runtime shell-registration controls.
 Microphone and camera features remain subject to Windows privacy settings.
 
-During an update, Snow Shot can defer cooperative shutdown while work is active.
+During an update, 小马哥截图 can defer cooperative shutdown while work is active.
 When notified of forced shutdown, it attempts to preserve work for up to four
 seconds. The most recent pin edit may still be lost. Recording recovery can reopen
 a finalized `.snowrec` source or reveal retained files on the next launch.
@@ -239,7 +227,7 @@ that incomplete media can be played or exported.
 
 Follow Microsoft's [MSIX submission guide](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/create-app-submission?pivots=store-installer-msix):
 
-1. Open the reserved Snow Shot product and verify its Product identity before
+1. Open the reserved 小马哥截图 product and verify its Product identity before
    uploading the x64 package. Check the processed OS, architecture and language
    information.
 2. Increase the stable app version for every replacement release. `major.minor.patch`
@@ -249,25 +237,23 @@ Follow Microsoft's [MSIX submission guide](https://learn.microsoft.com/en-us/win
 3. Complete availability, age ratings, listings/screenshots, support contacts and
    the published privacy-policy URL. Describe online AI recognition/translation and
    declare live generative AI under the [AI content policy](https://learn.microsoft.com/en-us/windows/apps/publish/store-policies#1116-live-generative-ai-content).
-   Confirm that privacy requests, feedback and inappropriate-content reports have
-   monitored contact routes. About → Feedback and suggestions opens the project's
-   issue tracker.
+   Provide monitored contact routes for privacy requests, feedback and
+   inappropriate-content reports in the listing.
 4. Explain the restricted `runFullTrust` capability: native screen capture, global
    shortcuts, annotation/pinning windows, local OCR and recording. Explain microphone
-   and webcam use for recording. Supply reviewer instructions and any access needed
-   for account-gated features, then choose publication timing and submit after the
+   and webcam use for recording. Supply reviewer instructions for the personal
+   edition's optional custom AI provider, then choose publication timing and submit after the
    release checks and publisher review are complete.
 
 Suggested reviewer notes, to confirm against the submitted build:
 
-> Snow Shot Full is a native desktop capture, annotation, pinning and recording
+> 小马哥截图 is a native desktop capture, annotation, pinning and recording
 > app. Core capture and bundled Small OCR work offline without an account. Launch
 > from Start, capture a region, annotate/save it and pin an image. Recording has
 > microphone and camera controls and supports Windows permission denial. Explorer's
-> Snow Shot Edit action opens supported files. Optional official online recognition
-> and AI features need a network connection; custom providers need configuration.
-> About links to privacy and feedback. Settings can enable startup and authenticated
-> local MCP through snow-shot-store-mcp.exe. Microsoft Store manages updates.
+> edit action opens supported files. Optional AI translation calls the provider
+> configured by the user. Settings can enable startup and authenticated local MCP
+> through xiaomage-screenshot-mcp.exe. Microsoft Store manages updates.
 > Administrator launch and runtime shell-registration controls are absent.
 
 Test updates through a private package flight before expanding production

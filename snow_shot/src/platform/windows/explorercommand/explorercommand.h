@@ -14,7 +14,7 @@ namespace snow_shot::platform::windows::explorer {
 
 // Package registration must use this CLSID and bin/SnowShotExplorerCommand.dll.
 inline constexpr CLSID kEditCommandClsid = {
-    0x3f1e90a2, 0x7d4b, 0x4f21, {0x9d, 0x8a, 0x6b, 0x0c, 0x5e, 0x2f, 0x70, 0x93}};
+    0x51a92f42, 0x9cef, 0x4a0b, {0xab, 0xfa, 0x73, 0x59, 0x58, 0x3d, 0xe7, 0x6b}};
 
 using ProcessLauncher = HRESULT (*)(const std::wstring& executable,
                                     const std::wstring& commandLine);

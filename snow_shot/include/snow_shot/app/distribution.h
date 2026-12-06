@@ -14,6 +14,9 @@
 #ifndef SNOW_SHOT_PRIVACY_POLICY_URL
 #define SNOW_SHOT_PRIVACY_POLICY_URL "https://snowshot.top/privacy.html"
 #endif
+#ifndef SNOW_SHOT_STORE_PACKAGE_FAMILY
+#define SNOW_SHOT_STORE_PACKAGE_FAMILY ""
+#endif
 
 namespace snow_shot::app::distribution {
 
@@ -23,11 +26,11 @@ struct Policy {
 };
 
 // Package identity is authoritative even when a standalone binary was accidentally packaged.
-[[nodiscard]] inline Policy resolvePolicy(bool storeBuild, const QString& runtimeFamily) {
+[[nodiscard]] inline Policy
+resolvePolicy(bool storeBuild, const QString& runtimeFamily,
+              const QString& configuredFamily = QStringLiteral(SNOW_SHOT_STORE_PACKAGE_FAMILY)) {
     return {storeBuild || !runtimeFamily.isEmpty(),
-            runtimeFamily.isEmpty() && storeBuild
-                ? QStringLiteral("SnowApps.SnowShot_3pp9w6ncw7bs0")
-                : runtimeFamily};
+            runtimeFamily.isEmpty() && storeBuild ? configuredFamily : runtimeFamily};
 }
 
 [[nodiscard]] QString runtimePackageFamilyName();
@@ -73,8 +76,8 @@ struct Policy {
         return {};
     const auto local = localApplicationDataDirectory();
     return local.isEmpty() ? QString()
-                           : QDir(local).filePath(
-                                 QStringLiteral("Microsoft/WindowsApps/snow-shot-store-mcp.exe"));
+                           : QDir(local).filePath(QStringLiteral(
+                                 "Microsoft/WindowsApps/xiaomage-screenshot-mcp.exe"));
 }
 
 [[nodiscard]] inline QString privacyPolicyUrl() {
@@ -82,7 +85,12 @@ struct Policy {
 }
 
 [[nodiscard]] inline QString userAgreementUrl() {
+#if SNOW_SHOT_STORE_BUILD
+    return QStringLiteral(
+        "https://github.com/stdeven521/xiaomage-screenshot/blob/personal/LICENSE.md");
+#else
     return QStringLiteral("https://snowshot.top/terms.html");
+#endif
 }
 
 } // namespace snow_shot::app::distribution

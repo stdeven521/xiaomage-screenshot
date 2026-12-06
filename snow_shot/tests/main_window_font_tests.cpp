@@ -94,6 +94,10 @@ void customTitleBarUsesPlatformWindowControls() {
     titleBar.resize(host.width(), titleBar.height());
     host.show();
     flushEvents();
+#if SNOW_SHOT_CONFIGURED_STORE_BUILD
+    require(host.windowTitle() == QStringLiteral("小马哥截图"),
+            "the Store window displays the reserved product name");
+#endif
     require(host.windowTitle() == snow_shot::app::edition::productName() &&
                 host.accessibleName() == snow_shot::app::edition::productName() &&
                 titleBar.accessibleName() == snow_shot::app::edition::productName(),

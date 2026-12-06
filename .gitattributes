@@ -6,3 +6,5 @@
 /scripts/static-qt-features.json text eol=lf
 /scripts/qtbase-timezone-without-cldr.patch text eol=lf
 /scripts/qtbase-graphicsview-exposed-rect.patch text eol=lf
+# MSIX asset provenance hashes the SVG bytes on both Windows and Unix.
+/snow_shot/resources/app-icon.svg text eol=lf

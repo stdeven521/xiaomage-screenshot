@@ -12,6 +12,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'snow-shot-msix.ps1')
+$IdentityPath = (Resolve-Path -LiteralPath $IdentityPath).Path
 $identity = Read-SnowMsixIdentity $IdentityPath
 $outputRoot = [IO.Path]::GetFullPath($OutputDirectory)
 $null = New-Item -ItemType Directory -Path $outputRoot -Force
@@ -20,7 +21,7 @@ $null = New-Item -ItemType Directory -Path $work -Force
 $packages = @()
 $evidence = @()
 $parameters = @{ Architecture = $Architecture; DistributionChannel = 'store'; StageOnly = $true;
-    SkipBuild = $SkipBuild; Parallelism = $Parallelism }
+    SkipBuild = $SkipBuild; Parallelism = $Parallelism; IdentityPath = $IdentityPath }
 if ($OcrRuntimeArchives.ContainsKey($Architecture)) {
     $parameters.OcrRuntimeArchive = $OcrRuntimeArchives[$Architecture]
 }
@@ -31,7 +32,8 @@ $stageResult = @(& (Join-Path $PSScriptRoot 'package-snow-shot.ps1') @parameters
     })
 if ($stageResult.Count -ne 1) { throw 'The audited Store staging operation returned no unique stage.' }
 $stageResult = $stageResult[0]
-$audit = Assert-SnowMsixAuditedStage -Stage $stageResult.StoreStage -AuditPath $stageResult.AuditPath -Architecture $Architecture
+$audit = Assert-SnowMsixAuditedStage -Stage $stageResult.StoreStage -AuditPath $stageResult.AuditPath `
+    -Architecture $Architecture -PackageFamilyName $identity.PackageFamilyName
 if ($ExpectedVersion -and $audit.PackageVersion -cne $ExpectedVersion) {
     throw "Store package version '$($audit.PackageVersion)' does not match release version '$ExpectedVersion'. Rebuild the Store preset without -SkipBuild."
 }
@@ -40,7 +42,7 @@ $packageStage = Join-Path $work $Architecture
 $null = New-Item -ItemType Directory -Path $packageStage
 Copy-Item -Path (Join-Path $stageResult.StoreStage '*') -Destination $packageStage -Recurse -Force
 Write-SnowMsixManifest -Stage $packageStage -Identity $identity -Version $version -Architecture $Architecture
-$package = Join-Path $outputRoot "snow-shot-$version-windows-$Architecture.msix"
+$package = Join-Path $outputRoot "XiaoMaGe-Screenshot-$version-windows-$Architecture.msix"
 New-SnowMsixPackage -Stage $packageStage -Destination $package -WorkDirectory $work
 if ($TestCertificateThumbprint) {
     Set-SnowMsixTestSignature -Package $package -CertificateThumbprint $TestCertificateThumbprint -Publisher $identity.Publisher

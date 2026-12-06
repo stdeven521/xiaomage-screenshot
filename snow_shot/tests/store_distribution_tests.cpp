@@ -35,9 +35,14 @@ void distributionPolicy() {
     const auto packaged = resolvePolicy(false, QStringLiteral("Package_family"));
     require(packaged.managedByStore && packaged.packageFamily == QStringLiteral("Package_family"),
             "runtime package identity disables native installation operations");
-    require(resolvePolicy(true, {}).packageFamily ==
-                QStringLiteral("SnowApps.SnowShot_3pp9w6ncw7bs0"),
-            "unpackaged Store development retains a separate stable identity");
+    const auto configured = QStringLiteral("XiaoMaGe.Fixture_hjze004ps22a6");
+    require(resolvePolicy(true, {}, configured).packageFamily == configured,
+            "unpackaged Store development uses the configured package family");
+    require(resolvePolicy(true, QStringLiteral("Actual_family"), configured).packageFamily ==
+                QStringLiteral("Actual_family"),
+            "the installed package family takes precedence over the build configuration");
+    require(resolvePolicy(false, {}, configured).packageFamily.isEmpty(),
+            "standalone development must not use Store package storage");
 }
 
 void shutdownTransitions() {

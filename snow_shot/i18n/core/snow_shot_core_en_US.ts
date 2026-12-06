@@ -142,6 +142,10 @@ so every moment on screen can be expressed clearly and shared easily</translatio
             <translation>Open Microsoft Store</translation>
         </message>
         <message>
+            <source>Open-source licenses</source>
+            <translation>Open-source licenses</translation>
+        </message>
+        <message>
             <source>Pin to screen</source>
             <translation>Pin to screen</translation>
         </message>

@@ -511,6 +511,7 @@ AboutPageWidget::AboutPageWidget(QWidget* parent, UrlOpener urlOpener,
         button->setFocusPolicy(Qt::StrongFocus);
         policyLinks->addWidget(button);
     }
+    m_ui->privacyPolicy->setVisible(!snow_shot::app::distribution::privacyPolicyUrl().isEmpty());
     policyLinks->addStretch();
     footerText->addLayout(policyLinks);
     m_ui->footerLayout->addLayout(footerText, 1);
@@ -750,8 +751,9 @@ void AboutPageWidget::retranslateUi() {
     m_ui->privacyPolicy->setAccessibleName(tr("Privacy policy"));
     m_ui->privacyPolicy->setToolTip(
         QUrl(snow_shot::app::distribution::privacyPolicyUrl()).toDisplayString());
-    m_ui->userAgreement->setText(tr("User agreement"));
-    m_ui->userAgreement->setAccessibleName(tr("User agreement"));
+    const auto licenseLabel = SNOW_SHOT_STORE_BUILD ? tr("Open-source licenses") : tr("User agreement");
+    m_ui->userAgreement->setText(licenseLabel);
+    m_ui->userAgreement->setAccessibleName(licenseLabel);
     m_ui->userAgreement->setToolTip(
         QUrl(snow_shot::app::distribution::userAgreementUrl()).toDisplayString());
     m_ui->copyright->setText(

@@ -256,10 +256,14 @@ void projectLinksAreExplicitAccessibleAndRecoverable() {
     const std::array<std::pair<const char*, QUrl>, 3> links{{
         {"aboutReleaseNotes", QUrl(project + QStringLiteral("/releases"))},
         {"aboutPrivacyPolicy", QUrl(snow_shot::app::distribution::privacyPolicyUrl())},
-        {"aboutUserAgreement", QUrl(QStringLiteral("https://snowshot.top/terms.html"))},
+        {"aboutUserAgreement", QUrl(snow_shot::app::distribution::userAgreementUrl())},
     }};
     for (const auto& [name, url] : links) {
         auto* button = child<QAbstractButton>(page, name);
+        if (url.isEmpty()) {
+            require(button->isHidden(), "unconfigured project links stay hidden");
+            continue;
+        }
         require(button->focusPolicy() == Qt::StrongFocus && !button->accessibleName().isEmpty(),
                 "every project action is named and keyboard accessible");
         require(button->toolTip() == url.toDisplayString(),
@@ -332,7 +336,8 @@ void largerTypeKeepsEveryActionReachable() {
             "larger fonts and a narrow page never require horizontal scrolling");
     const auto agreementRect = child<QAbstractButton>(page, "aboutUserAgreement")->geometry();
     const auto privacyRect = child<QAbstractButton>(page, "aboutPrivacyPolicy")->geometry();
-    require(agreementRect.top() == privacyRect.top() && agreementRect.right() < privacyRect.left(),
+    require(child<QAbstractButton>(page, "aboutPrivacyPolicy")->isHidden() ||
+                (agreementRect.top() == privacyRect.top() && agreementRect.right() < privacyRect.left()),
             "legal links share one row without overlap even with larger fonts");
     auto* artwork = child<QWidget>(page, "aboutArtwork");
     require(artwork->width() <= scroll->viewport()->width() && artwork->height() > 0,
@@ -340,6 +345,8 @@ void largerTypeKeepsEveryActionReachable() {
     for (const char* name : {"aboutCopyVersion", "aboutReleaseNotes", "aboutUpdateAction",
                              "aboutPrivacyPolicy", "aboutUserAgreement"}) {
         auto* button = child<QAbstractButton>(page, name);
+        if (button->isHidden())
+            continue;
         scroll->ensureWidgetVisible(button);
         flushEvents();
         const QRect visibleButton(button->mapTo(scroll->viewport(), QPoint()), button->size());
@@ -913,13 +920,16 @@ void mainNavigationSearchThemesAndLanguages() {
                     .contains(expectedTranslation(translator, locale, "AboutPageWidget",
                                                   "GNU General Public License v3.0 or later")),
                 "license details retranslate");
-        require(child<adqt::widgets::AdButton>(*page, "aboutUserAgreement")->text() ==
-                    expectedTranslation(translator, locale, "AboutPageWidget", "User agreement"),
-                "the user agreement link retranslates immediately");
+        const auto* licenseLink = child<adqt::widgets::AdButton>(*page, "aboutUserAgreement");
+        const auto licenseLabel = expectedTranslation(
+            translator, locale, "AboutPageWidget",
+            SNOW_SHOT_STORE_BUILD ? "Open-source licenses" : "User agreement");
+        require(licenseLink->text() == licenseLabel && licenseLink->accessibleName() == licenseLabel,
+                "the license link and its accessible name retranslate together");
         const auto agreementRect = child<QAbstractButton>(*page, "aboutUserAgreement")->geometry();
         const auto privacyRect = child<QAbstractButton>(*page, "aboutPrivacyPolicy")->geometry();
-        require(agreementRect.top() == privacyRect.top() &&
-                    agreementRect.right() < privacyRect.left(),
+        require(child<QAbstractButton>(*page, "aboutPrivacyPolicy")->isHidden() ||
+                    (agreementRect.top() == privacyRect.top() && agreementRect.right() < privacyRect.left()),
                 "translated legal links share one row without overlap");
         require(child<QLabel>(*page, "aboutOpenSource")->text() ==
                         expectedTranslation(translator, locale, "AboutPageWidget",
